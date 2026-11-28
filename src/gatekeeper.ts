@@ -55,6 +55,15 @@ function deny(reason: string): HookOutput {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
 }
 
+/** Helper folders are kept for 7 days; reusing one would hand back its old answer (evaluation F4). */
+function freshHelperId(description: string, deps: GatekeeperDeps): string | null {
+  for (let tries = 0; tries < 8; tries++) {
+    const id = helperId(description, deps.random);
+    if (!deps.fileExists(helperFiles(deps.env, id).dir)) return id;
+  }
+  return null;
+}
+
 async function launch(call: AgentCall, id: string, files: HelperFiles, deps: GatekeeperDeps): Promise<void> {
   const root = deps.env.VA_ROOT ?? call.sessionId;
   deps.writeFile(files.settings, helperSettings({ id, root, parentSessionId: call.sessionId, scriptsDir: deps.scriptsDir, helperDir: files.dir }));
@@ -99,7 +108,11 @@ export async function runGatekeeper(raw: string, deps: GatekeeperDeps): Promise<
   }
   safe(deps.prune);
 
-  const id = helperId(call.description, deps.random);
+  const id = freshHelperId(call.description, deps);
+  if (id === null) {
+    log({ decision: 'fallback', why: 'no unused helper name after 8 tries' });
+    return { systemMessage: fallbackWarning('could not pick an unused helper name') };
+  }
   const files = helperFiles(deps.env, id);
   try {
     await launch(call, id, files, deps);

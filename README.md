@@ -25,7 +25,7 @@ To try it from a copy of this folder without installing it: `claude --plugin-dir
 ## What you will see
 
 - **When Claude waits for a helper:** a new tab opens, named after the helper's job (for example
-  `check-the-login-page-3f2a`). When the helper finishes its first reply, that reply goes back to Claude as the
+  `check-the-login-page-3f2a9c`). When the helper finishes its first reply, that reply goes back to Claude as the
   helper's result.
 - **When Claude starts a helper in the background:** the tab opens and Claude carries on. When the helper
   finishes, it sends its answer to the starting session as a message.

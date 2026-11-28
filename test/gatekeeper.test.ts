@@ -31,7 +31,8 @@ function fakeDeps(over: Partial<GatekeeperDeps> = {}) {
     waitFor: async () => { waited++; return { kind: 'answer', text: 'All good.' }; },
     log: (entry) => { logs.push(entry); },
     scriptsDir,
-    fileExists: () => true,
+    // Only the starting session's conversation record exists; no helper folder is taken yet.
+    fileExists: (path) => path === 'C:\\t.jsonl',
     sessionName: () => 'parent-name',
     profileReady: () => true,
     prune: () => { pruned++; },
@@ -200,4 +201,21 @@ test('a waiting helper started by a helper is not recorded as a child', async ()
   await runGatekeeper(input(), f.deps);
   const outer = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1');
   assert.equal([...f.written.keys()].some((path) => path.startsWith(outer.children)), false);
+});
+
+test('a helper id whose folder already exists is not reused: a new one is picked', async () => {
+  const tails = ['3f2a', '3f2a', '9c1d'];
+  const taken = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'check-login-3f2a').dir;
+  const f = fakeDeps({ random: () => tails.shift() ?? 'zzzz', fileExists: (path) => path === taken });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.match(reasonOf(output), /check-login-9c1d/);
+  assert.ok(f.written.has(helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'check-login-9c1d').task));
+  assert.equal([...f.written.keys()].some((path) => path.startsWith(taken)), false);
+});
+
+test('no free helper id after 8 tries: hidden helper runs, with a warning', async () => {
+  const f = fakeDeps({ fileExists: (path) => path.includes('check-login-') });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.match((output as { systemMessage: string }).systemMessage, /could not open a tab .*unused helper name/);
+  assert.equal(f.opened.length, 0);
 });

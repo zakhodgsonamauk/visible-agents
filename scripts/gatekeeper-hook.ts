@@ -18,7 +18,7 @@ try {
     env: process.env,
     platform: process.platform,
     wtPath: 'wt.exe',
-    random: () => randomBytes(2).toString('hex'),
+    random: () => randomBytes(3).toString('hex'),
     writeFile: writeFileMkdir,
     openTab,
     waitFor: waitForFiles,

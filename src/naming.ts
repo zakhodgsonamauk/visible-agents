@@ -4,7 +4,7 @@ export function slug(text: string, maxWords = 4): string {
   return joined === '' ? 'helper' : joined;
 }
 
-/** The helper's session name and tab title, e.g. review-the-login-page-3f2a. */
+/** The helper's session name and tab title, e.g. review-the-login-page-3f2a9c. */
 export function helperId(description: string, random: () => string): string {
   return `${slug(description)}-${random()}`;
 }
