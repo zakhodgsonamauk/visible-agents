@@ -1,0 +1,109 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { deliverInstruction, EMPTY_ANSWER, recordActivity, runCatcher, type CatcherDeps } from '../src/catcher.ts';
+import { helperFiles } from '../src/paths.ts';
+
+const env = { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'h-1', VA_PARENT_SESSION: 'parent-id' };
+const files = helperFiles(env, 'h-1');
+
+function fake(existing: string[] = [], over: Partial<CatcherDeps> = {}) {
+  const written = new Map<string, string>();
+  const present = new Set(existing);
+  const watchers: string[] = [];
+  const asked: string[] = [];
+  const deps: CatcherDeps = {
+    exists: (path) => present.has(path) || written.has(path),
+    writeAtomic: (path, content) => { written.set(path, content); },
+    lastAssistantText: () => 'from transcript',
+    startIdleWatcher: (id) => { watchers.push(id); },
+    sessionName: (sessionId) => { asked.push(sessionId); return 'va-scratch-10'; },
+    now: () => 1000,
+    ...over,
+  };
+  return { deps, written, watchers, asked };
+}
+
+test('does nothing outside a helper, or in a screenless run inside one', () => {
+  const f = fake();
+  assert.equal(runCatcher({}, { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli' }, f.deps), null);
+  assert.equal(runCatcher({}, { ...env, VA_HELPER_ID: '' }, f.deps), null);
+  assert.equal(runCatcher({}, { ...env, CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' }, f.deps), null);
+  assert.equal(f.written.size, 0);
+});
+
+test('first finished reply becomes the answer, marks idle and starts the idle closer', () => {
+  const f = fake();
+  assert.equal(runCatcher({ last_assistant_message: 'The sum is 42.' }, env, f.deps), null);
+  assert.equal(f.written.get(files.answer), 'The sum is 42.');
+  assert.deepEqual(JSON.parse(f.written.get(files.activity) ?? ''), { busy: false, at: 1000 });
+  assert.deepEqual(f.watchers, ['h-1']);
+});
+
+test('activity records the transcript, so its writes count as activity', () => {
+  const f = fake();
+  runCatcher({ last_assistant_message: 'x', transcript_path: 'C:\\t.jsonl' }, env, f.deps);
+  assert.deepEqual(JSON.parse(f.written.get(files.activity) ?? ''), { busy: false, at: 1000, transcript: 'C:\\t.jsonl' });
+});
+
+test('falls back to the transcript when the reply is not in the input, or is empty', () => {
+  const f = fake();
+  runCatcher({ transcript_path: 'C:\\t.jsonl' }, env, f.deps);
+  assert.equal(f.written.get(files.answer), 'from transcript');
+  const g = fake();
+  runCatcher({ last_assistant_message: '', transcript_path: 'C:\\t.jsonl' }, env, g.deps);
+  assert.equal(g.written.get(files.answer), 'from transcript');
+});
+
+test('no text anywhere: a placeholder answer, never an empty one', () => {
+  const f = fake([], { lastAssistantText: () => null });
+  runCatcher({ last_assistant_message: '', transcript_path: 'C:\\t.jsonl' }, env, f.deps);
+  assert.equal(f.written.get(files.answer), EMPTY_ANSWER);
+  const g = fake();
+  runCatcher({}, env, g.deps);
+  assert.equal(g.written.get(files.answer), EMPTY_ANSWER);
+  const h = fake([], { lastAssistantText: () => '' });
+  runCatcher({ transcript_path: 'C:\\t.jsonl' }, env, h.deps);
+  assert.equal(h.written.get(files.answer), EMPTY_ANSWER);
+});
+
+test('later replies only update activity', () => {
+  const f = fake([files.answer]);
+  runCatcher({ last_assistant_message: 'later' }, env, f.deps);
+  assert.equal(f.written.has(files.answer), false);
+  assert.ok(f.written.has(files.activity));
+  assert.deepEqual(f.watchers, []);
+});
+
+test('message delivery: blocks the stop once with an instruction naming the starting session', () => {
+  const f = fake([files.deliver]);
+  const output = runCatcher({ last_assistant_message: 'x' }, env, f.deps);
+  assert.equal(output?.decision, 'block');
+  assert.equal(output?.reason, deliverInstruction('va-scratch-10'));
+  assert.match(output?.reason ?? '', /"va-scratch-10"/);
+  assert.deepEqual(f.asked, ['parent-id']);
+  assert.equal(runCatcher({ last_assistant_message: 'x', stop_hook_active: true }, env, fake([files.deliver]).deps), null);
+});
+
+test('message delivery: no block when the starting session has no messaging name', () => {
+  const f = fake([files.deliver], { sessionName: () => null });
+  assert.equal(runCatcher({ last_assistant_message: 'x' }, env, f.deps), null);
+  assert.equal(f.written.get(files.answer), 'x');
+});
+
+test('message delivery: no block without the deliver flag, or without a parent session', () => {
+  assert.equal(runCatcher({ last_assistant_message: 'x' }, env, fake().deps), null);
+  const noParent = { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'h-1' };
+  assert.equal(runCatcher({ last_assistant_message: 'x' }, noParent, fake([files.deliver]).deps), null);
+});
+
+test('a typed prompt marks the helper busy', () => {
+  const f = fake();
+  recordActivity(env, f.deps);
+  assert.deepEqual(JSON.parse(f.written.get(files.activity) ?? ''), { busy: true, at: 1000 });
+});
+
+test('a typed prompt outside a helper does nothing', () => {
+  const f = fake();
+  recordActivity({ LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli' }, f.deps);
+  assert.equal(f.written.size, 0);
+});

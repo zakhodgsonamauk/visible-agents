@@ -1,0 +1,62 @@
+import { helperFiles, type Env } from './paths.ts';
+import { str } from './util.ts';
+
+export interface StopInput {
+  transcript_path?: string;
+  last_assistant_message?: string;
+  stop_hook_active?: boolean;
+}
+
+/** Handed back when a helper finished without any text reply, so the starting session never gets an empty result (plan review N5). */
+export const EMPTY_ANSWER = '(The helper finished without writing a text reply. Look at its tab for what it did.)';
+
+export interface CatcherDeps {
+  exists: (path: string) => boolean;
+  writeAtomic: (path: string, content: string) => void;
+  lastAssistantText: (transcriptPath: string) => string | null;
+  startIdleWatcher: (id: string) => void;
+  /** Current messaging name of a running session, or null. */
+  sessionName: (sessionId: string) => string | null;
+  now: () => number;
+}
+
+export interface StopOutput {
+  decision: 'block';
+  reason: string;
+}
+
+/** Only the helper's own interactive session counts; screenless runs inside a helper inherit VA_HELPER_ID. */
+function helperIdOf(env: Env): string | null {
+  const id = env.VA_HELPER_ID;
+  return id !== undefined && id !== '' && env.CLAUDE_CODE_ENTRYPOINT === 'cli' ? id : null;
+}
+
+export function deliverInstruction(parentName: string): string {
+  return `Now deliver your answer: the session that started you is not waiting for it. SendMessage your complete answer above, unchanged, to the session named "${parentName}". Send it once.`;
+}
+
+/** Stop hook in a helper: saves the first finished reply as the answer. */
+export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopOutput | null {
+  const id = helperIdOf(env);
+  if (id === null) return null;
+  const files = helperFiles(env, id);
+  const transcript = str(input.transcript_path);
+  deps.writeAtomic(files.activity, JSON.stringify({ busy: false, at: deps.now(), ...(transcript === undefined ? {} : { transcript }) }));
+  if (deps.exists(files.answer)) return null;
+
+  const fromTranscript = () => (transcript === undefined ? undefined : str(deps.lastAssistantText(transcript)));
+  deps.writeAtomic(files.answer, str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER);
+  deps.startIdleWatcher(id);
+
+  if (!deps.exists(files.deliver) || input.stop_hook_active === true) return null;
+  const parent = str(env.VA_PARENT_SESSION);
+  const parentName = parent === undefined ? null : deps.sessionName(parent);
+  return parentName === null ? null : { decision: 'block', reason: deliverInstruction(parentName) };
+}
+
+/** UserPromptSubmit hook in a helper: the person typed something, so it is busy and the idle clock restarts. */
+export function recordActivity(env: Env, deps: Pick<CatcherDeps, 'writeAtomic' | 'now'>): void {
+  const id = helperIdOf(env);
+  if (id === null) return;
+  deps.writeAtomic(helperFiles(env, id).activity, JSON.stringify({ busy: true, at: deps.now() }));
+}
