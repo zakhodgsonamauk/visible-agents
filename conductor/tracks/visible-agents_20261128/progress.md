@@ -81,3 +81,39 @@ Run 1: Phase 0 and Phase 2 done (72 tests).
 Run 2: Phase 3, Phase 4 and T7.1 done. 125 tests pass (`node --test "test/**/*.test.ts"`), tsc (multi-manager copy)
 passes, `claude plugin validate .` passes with warnings (LICENSE missing, icon, marketplace description).
 Still to do by hand (coordinator / user): T3.3 and T4.2 manual tab checks, T8.1.
+
+## Fixes after the end-to-end test (coordinator)
+
+| Commit | What | Why |
+|---|---|---|
+| f32dba6 | `isBackground`: only an explicit `run_in_background: false` means "the caller waits". | Interactive sessions send no `run_in_background` field, because every helper there runs in the background (spike/log-e2e*.jsonl). So every interactive helper takes the background path. |
+| d7f5161 | The gatekeeper records each background helper started by a helper in that helper's `children` folder. The catcher skips replies while a child is still working. | In the e2e test, a helper that started a background helper ended its turn with an interim "waiting" reply, which was saved and delivered as its answer. |
+
+131 tests after these two.
+
+## Fix cycle 1 (execution evaluation, evaluation-report.md)
+
+| Item | Commit | What changed |
+|---|---|---|
+| F4 | 1e8b81a | Ids end in 6 hex characters (`randomBytes(3)`). The gatekeeper picks another id while that helper's folder exists (up to 8 tries, injected `fileExists`). With no free id, the hidden helper runs with a warning. |
+| F5 | 480d9e0 | The tab writes `"PID STARTTIME"` (`ToFileTimeUtc`) to wrapper.pid. `readPid` still returns the pid. `isSameProcess` compares the live start time, read with one `powershell` run and only when the pid is alive; old pid files fall back to the alive check. The idle-watcher loop moved to `runIdleWatcher` in src/idle.ts, with tests. Before the kill it stops if exit.json exists or the pid now belongs to another process. It also skips closing while the helper waits on children (N4). |
+| F1 | e364918 | `waitForStart` in src/wait.ts returns `started` or `never-started`. On the background path, the gatekeeper waits up to the 30 s start grace. `never-started` writes `cancelled` and returns the fallback warning. N5 narrowed: after writing `cancelled`, a pid that appears means the tab is running; the tab checks `cancelled` before writing its pid. |
+| F3 | 61333ae | The catcher writes `delivery-asked` when it asks, and `delivered` on the next Stop. `waitingOnHelpers` treats a child as pending until `delivered` or `closed`. A child whose tab is gone still counts while its guard runs (`guard.pid`, start-time checked). The children marker is written only after the tab starts, or when a waiting child passes the wait limit. Also N1 (re-check answer.md after writing `deliver`; if present, return it and write `delivered`), N2 (ask whenever `deliver` and answer.md exist and it has not been asked; a late ask points at answer.md) and N3 (`deliver-skipped` logged). |
+| F2 | 865d71b | The guard: logic in src/guard.ts, script in scripts/guard.ts, started detached by the gatekeeper with id, parent session, cwd and permission mode. It looks every 5 s. If `delivered` or `closed` exists, it exits. If the helper died without an answer, it writes `closed` and notifies `closedReason`. If it died with an answer, it writes `delivered` and sends the answer. The marker is written before the message, so a woken parent helper already sees the child as done. The notify step runs `claude -p --model haiku --permission-mode <mode> --settings notify-settings.json` through pwsh, with no CLAUDE_CODE_*/VA_* variables, in the helper's cwd. The message goes inline up to 2000 characters, otherwise in notify-message.md. With no parent name, the guard only logs. |
+| N6, N8, N9, N11, N12, N14 | 44b33e6 | Exit code via `$vaOk = $?`. Escaped prompt length. One caller-variable rule (`isCallerClaudeVar`) that now also strips the hook variables. Empty `VA_ROOT` counts as unset. The catcher hook checks `cli` before reading stdin and guards non-object input. A failed activity write cannot cost the answer. Log rotation at 1 MB. A PowerShell parse test of the tab and notifier scripts with hostile values. |
+| docs | (this commit) | README: background start and close reporting, notifier cost, known limits. `.gitignore` gains `.message-bus/`. This section. |
+
+182 tests pass. tsc (multi-manager copy) passes. `claude plugin validate .` passes with the same warnings.
+
+Not fixed, listed as known limits in the README:
+- N5: the remaining window of a few milliseconds.
+- N7: a task starting with `-`; `--` is not checked against claude.
+- N10/N13: pwsh and Node 25 are not checked at run time.
+- N3: the "tell the user in the tab" part.
+
+N15 (duplicated `LOCALAPPDATA` fallback, exports used only in their own module) was left as is: cosmetic.
+
+Not verified end to end, because no tabs or interactive sessions could be started in this run:
+- the guard's notifier delivering to a real session (the coordinator checked the bare `claude -p` command, about 9 s);
+- a hand-closed background tab being reported;
+- the "five helpers, five answers" criterion re-run after F3.

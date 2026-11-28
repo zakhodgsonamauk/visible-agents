@@ -27,14 +27,20 @@ To try it from a copy of this folder without installing it: `claude --plugin-dir
 - **When Claude waits for a helper:** a new tab opens, named after the helper's job (for example
   `check-the-login-page-3f2a9c`). When the helper finishes its first reply, that reply goes back to Claude as the
   helper's result.
-- **When Claude starts a helper in the background:** the tab opens and Claude carries on. When the helper
-  finishes, it sends its answer to the starting session as a message.
+- **When Claude starts a helper in the background:** the tab opens, and once it is running Claude carries on.
+  When the helper finishes, it sends its answer to the starting session as a message. In an interactive session,
+  every helper runs this way.
+- **When a background helper crashes or you close its tab before it answers:** a small watcher process
+  notices and tells the starting session with a message: either the helper's answer, if it had one but had not
+  sent it yet, or that the helper closed without answering. The message is sent by a short `claude -p` run on
+  the haiku model. That costs one small model call, and only when a helper ends before delivering its answer.
 - **Follow-up questions:** the helper keeps running after it answers. Type into its tab, or ask Claude to
   message the session by its tab name.
 - **One window per session:** all helpers from one session open as tabs in the same Terminal window, including
   helpers started by other helpers.
 - **Tidying up:** a finished tab closes by itself after 10 minutes with nothing typed into it and no new work.
-  Closing a tab also ends anything the helper started.
+  A tab still waiting for background helpers it started stays open. Closing a tab also ends anything the helper
+  started.
 
 ## Switching it off
 
@@ -49,7 +55,8 @@ Helpers then run hidden as usual. To remove it completely: `claude plugin uninst
 ## Where things are kept
 
 - Log of every decision: `%LOCALAPPDATA%\visible-agents\gatekeeper.log` (one line per decision: opened a tab,
-  stepped aside and why, waited, fell back).
+  stepped aside and why, waited, fell back, and what the watcher and idle closer did). Above 1 MB it moves to
+  `gatekeeper.log.1` and a new log starts.
 - Each helper's files (task, answer, settings): `%LOCALAPPDATA%\visible-agents\helpers\<tab name>`. Folders
   older than 7 days are deleted when the next helper starts.
 - Terminal profile: `%LOCALAPPDATA%\Microsoft\Windows Terminal\Fragments\visible-agents\visible-agents.json`.
@@ -62,8 +69,8 @@ The plugin steps aside, and the helper runs hidden exactly as before, when:
   `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_CODE_SESSION_ATTENDED` variables; an Agent SDK run has not been checked yet);
 - you are not on Windows;
 - the helper is an agent-team teammate (left to Claude Code's teams feature);
-- the tab cannot be opened, or it does not start within 30 seconds. You get a one-line
-  `visible-agents: ...` warning.
+- the tab cannot be opened, or it does not start within 30 seconds (for waiting and background helpers alike).
+  You get a one-line `visible-agents: ...` warning.
 
 ## Known limits
 
@@ -79,13 +86,27 @@ The plugin steps aside, and the helper runs hidden exactly as before, when:
   a Claude Code session file (`~/.claude/sessions`). Normal terminal sessions have one. Without one, Claude waits
   for the answer instead of carrying on.
 - **60-minute wait.** If a waiting helper takes longer than 60 minutes, Claude is told to carry on and the answer
-  is sent as a message instead. If the helper finishes at the very moment the wait runs out, the answer may stay
-  only in its tab. The hour relies on Claude Code honouring the hook's 3700-second limit: checked past 10
-  minutes, the full hour not yet confirmed.
+  is sent as a message instead. If the helper finishes at the very moment the wait runs out, the answer may
+  arrive twice (as the result and as a message), but it is not lost. The hour relies on Claude Code honouring
+  the hook's 3700-second limit: checked past 10 minutes, the full hour not yet confirmed.
+- **Reports of a closed helper.** The starting session must still have a session name for the watcher to reach
+  it; otherwise the event is only logged. If you close a helper's tab while it is sending its answer, the answer
+  can arrive twice. The watcher checks every 5 seconds, so a report can take about 15 seconds to arrive.
+- **"Delivered" is assumed.** A helper asked to send its answer is counted as having sent it when that turn ends.
+  If Claude in the helper skipped the send, nothing resends it.
+- **Helpers started by helpers.** A helper that started background helpers gives its answer only after theirs have
+  been delivered or reported closed. If its watcher was stopped (for example by a restart), a closed child stops
+  counting as soon as its tab is gone.
+- **A tab that starts at the exact moment of the 30-second cut-off** could, in a window of a few milliseconds,
+  run as well as the hidden helper.
+- **A task that starts with `-`** may be read by `claude` as an option. Not checked.
+- **Node 25 and PowerShell 7 are required, not checked.** On an older Node, every helper start shows a hook error
+  instead of a clear message; without `pwsh`, tabs do not start and helpers run hidden after 30 seconds.
 - **First helper after install.** Windows Terminal reads new profiles only when it restarts, so the first helpers
   may open with your default profile until you restart Terminal.
 - **Tab title.** Claude Code sets the tab title (a status symbol plus the helper's name). There is no separate
   "needs you" marker. If a helper rings the terminal bell, its window and taskbar button flash.
 - **Copying the conversation (fork).** A fork helper copies the conversation only when the starting session has
   a conversation record. Otherwise it starts as a plain helper.
-- **Very long tasks.** Tasks over 25 000 characters are passed to the helper through a file, which it reads first.
+- **Very long tasks.** Tasks over about 25 000 characters (quotes and backslashes count twice) are passed to the
+  helper through a file, which it reads first.
