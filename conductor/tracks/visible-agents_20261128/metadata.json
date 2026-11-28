@@ -8,9 +8,9 @@
   "created_at": "2026-11-28",
   "design": "conductor/designs/2026-11-28-visible-agents-design.md",
   "loop_state": {
-    "current_step": "EXECUTE",
-    "step_status": "IN_PROGRESS",
-    "fix_cycle_count": 0,
+    "current_step": "FIX",
+    "step_status": "NOT_STARTED",
+    "fix_cycle_count": 1,
     "checkpoints": {
       "PLAN": {
         "status": "PASSED",
@@ -22,7 +22,47 @@
         "at": "2026-11-28",
         "rounds": 2,
         "condition": "record hook time-limit result before closing T3.1"
+      },
+      "EVALUATE_EXECUTION": {
+        "status": "FAILED",
+        "started_at": "2026-11-28T23:20:48.276Z",
+        "agent": "loop-execution-evaluator",
+        "completed_at": "2026-11-28T23:26:36.834Z",
+        "verdict": "FAIL",
+        "report": "conductor/tracks/visible-agents_20261128/evaluation-report.md",
+        "evaluators_run": [
+          {
+            "evaluator": "eval-code-quality",
+            "verdict": "FAIL",
+            "issues": [
+              "helper-id collision returns stale answer",
+              "idle watcher can taskkill recycled PID"
+            ]
+          },
+          {
+            "evaluator": "eval-business-logic",
+            "verdict": "FAIL",
+            "issues": [
+              "background path never confirms tab started (req 7)",
+              "background crash/close never reported (req 7)",
+              "children-marker race captures interim reply; closed child never re-wakes parent"
+            ]
+          }
+        ],
+        "failure_items": [
+          "F1 wait for wrapper.pid before startedReason; fallback on never-started; fix README:64",
+          "F2 detached guard + parent notification for background helper closed before answering",
+          "F3 child pending until delivered marker; closed child handling; children marker after openTab",
+          "F4 randomBytes(3)+ and retry id while folder exists",
+          "F5 check exit.json and process start time before taskkill / in waitingOnHelpers"
+        ],
+        "business_sync_required": false
+      },
+      "FIX": {
+        "status": "NOT_STARTED",
+        "cycle": 1
       }
-    }
+    },
+    "step_started_at": "2026-11-28T23:20:48.276Z"
   }
 }
