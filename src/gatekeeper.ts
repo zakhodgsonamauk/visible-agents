@@ -44,7 +44,19 @@ export interface GatekeeperDeps {
   profileReady: () => boolean;
   /** Best-effort removal of helper folders older than 7 days. */
   prune: () => void;
+  /** Starts a detached guard that reports a message-answer helper that ends before delivering. */
+  startGuard: (guard: GuardStart) => void;
   limits?: WaitLimits;
+}
+
+export interface GuardStart {
+  id: string;
+  /** Where the guard sends its report. */
+  parentSessionId: string;
+  /** The helper's working folder; the guard's notifier runs there too. */
+  cwd: string;
+  /** The starting session's permission mode, so the notifier's message is not held. */
+  permissionMode: string | undefined;
 }
 
 /** For side jobs (logging, pruning) that must never change the outcome. */
@@ -71,12 +83,15 @@ function cancelTab(files: HelperFiles, deps: GatekeeperDeps): boolean {
 }
 
 /**
- * A helper that starts message-answer helpers of its own is not finished until they have delivered (end-to-end
- * test). Recorded only once the child's tab is running, so a child that never ran is never waited on (F3).
+ * For a running helper whose answer will come as a message:
+ * - a helper that started it is not finished until it has delivered (end-to-end test). Recorded only once the
+ *   child's tab is running, so a child that never ran is never waited on (evaluation F3);
+ * - a guard reports it if it ends before delivering (evaluation F2).
  */
-function recordChild(id: string, deps: GatekeeperDeps): void {
+function watchMessageHelper(id: string, call: AgentCall, deps: GatekeeperDeps): void {
   const parentHelper = str(deps.env.VA_HELPER_ID);
   if (parentHelper !== undefined) safe(() => deps.writeFile(join(helperFiles(deps.env, parentHelper).children, id), ''));
+  safe(() => deps.startGuard({ id, parentSessionId: call.sessionId, cwd: call.cwd, permissionMode: call.permissionMode }));
 }
 
 /** Helper folders are kept for 7 days; reusing one would hand back its old answer (evaluation F4). */
@@ -157,7 +172,7 @@ export async function runGatekeeper(raw: string, deps: GatekeeperDeps): Promise<
       log({ decision: 'never-started', why: 'background request', helper: id });
       return notStarted();
     }
-    recordChild(id, deps);
+    watchMessageHelper(id, call, deps);
     log({ decision: 'started-background', why: 'background request', helper: id });
     return deny(startedReason(id));
   }
@@ -186,7 +201,7 @@ export async function runGatekeeper(raw: string, deps: GatekeeperDeps): Promise<
         safe(() => deps.writeFile(files.delivered, ''));
         return deny(answerReason(id, late));
       }
-      recordChild(id, deps);
+      watchMessageHelper(id, call, deps);
       return deny(timeoutReason(id, Math.round(limits.limitMs / 60_000), messageable));
     }
     case 'never-started':

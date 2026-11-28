@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { runGatekeeper, type GatekeeperDeps, type LogEntry } from '../src/gatekeeper.ts';
+import { runGatekeeper, type GatekeeperDeps, type GuardStart, type LogEntry } from '../src/gatekeeper.ts';
 import { helperFiles } from '../src/paths.ts';
 import { WT_PROFILE, type Command } from '../src/tab.ts';
 
@@ -22,6 +22,7 @@ function fakeDeps(over: Partial<GatekeeperDeps> = {}) {
   let waited = 0;
   let startWaits = 0;
   let pruned = 0;
+  const guards: GuardStart[] = [];
   const deps: GatekeeperDeps = {
     env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli' },
     platform: 'win32',
@@ -31,6 +32,7 @@ function fakeDeps(over: Partial<GatekeeperDeps> = {}) {
     openTab: async (command) => { opened.push(command); },
     waitFor: async () => { waited++; return { kind: 'answer', text: 'All good.' }; },
     waitForStart: async () => { startWaits++; return 'started'; },
+    startGuard: (guard) => { guards.push(guard); },
     log: (entry) => { logs.push(entry); },
     scriptsDir,
     // Only the starting session's conversation record exists; no helper folder is taken yet.
@@ -41,7 +43,7 @@ function fakeDeps(over: Partial<GatekeeperDeps> = {}) {
     prune: () => { pruned++; },
     ...over,
   };
-  return { deps, written, opened, logs, waited: () => waited, startWaits: () => startWaits, pruned: () => pruned };
+  return { deps, written, opened, logs, guards, waited: () => waited, startWaits: () => startWaits, pruned: () => pruned };
 }
 
 const files = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'check-login-3f2a');
@@ -226,6 +228,31 @@ test("a background helper started by a helper is recorded as that helper's child
   await runGatekeeper(input({ run_in_background: true }), f.deps);
   const outer = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1');
   assert.ok(f.written.has(join(outer.children, 'check-login-3f2a')));
+});
+
+test('background helper that started: a guard watches it, with the starting session, folder and permission mode', async () => {
+  const f = fakeDeps();
+  await runGatekeeper(input({ run_in_background: true }), f.deps);
+  assert.deepEqual(f.guards, [{ id: 'check-login-3f2a', parentSessionId: 'b19329fd-cedb-4440', cwd: 'C:\\proj', permissionMode: 'auto' }]);
+});
+
+test('no guard for a tab that never started, or for a waiting helper that answered', async () => {
+  const never = fakeDeps({ waitForStart: async () => 'never-started' });
+  await runGatekeeper(input({ run_in_background: true }), never.deps);
+  const waited = fakeDeps();
+  await runGatekeeper(input(), waited.deps);
+  assert.deepEqual([...never.guards, ...waited.guards], []);
+});
+
+test('a waiting helper that passes the wait limit gets a guard: its answer now comes by message', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'timeout' }) });
+  await runGatekeeper(input(), f.deps);
+  assert.equal(f.guards.length, 1);
+});
+
+test('the guard failing to start does not change the outcome', async () => {
+  const f = fakeDeps({ startGuard: () => { throw new Error('spawn EACCES'); } });
+  assert.match(reasonOf(await runGatekeeper(input({ run_in_background: true }), f.deps)), /will arrive as a message/);
 });
 
 test('a child is recorded only once its tab has started', async () => {

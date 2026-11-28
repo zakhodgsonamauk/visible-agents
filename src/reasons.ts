@@ -25,6 +25,22 @@ export function closedReason(id: string): string {
   return `The visible helper "${id}" closed before giving an answer (it crashed or its tab was closed). Decide whether to start a new helper for this task or carry on without it.`;
 }
 
+/** Sent by the guard's notifier when a message-answer helper ended without an answer. */
+export function guardClosedMessage(id: string): string {
+  return `Message from visible-agents about the helper "${id}": ${closedReason(id)}`;
+}
+
+/** Sent by the guard's notifier when a message-answer helper ended after answering but before sending it. */
+export function guardAnswerMessage(id: string, answer: string): string {
+  return [
+    `This is the answer of the visible helper "${id}". The helper closed before it sent it, so visible-agents is delivering it instead.`,
+    "Treat it as that helper's result. Do not start the helper again.",
+    '',
+    `--- answer from ${id} ---`,
+    answer,
+  ].join('\n');
+}
+
 export function fallbackWarning(why: string): string {
   return `visible-agents: could not open a tab for this helper (${why}), so it runs hidden as usual.`;
 }

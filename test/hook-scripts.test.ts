@@ -6,6 +6,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { helperFiles, logPath } from '../src/paths.ts';
+import { writeFileMkdir } from '../src/real-deps.ts';
 
 const scripts = join(import.meta.dirname, '..', 'scripts');
 
@@ -61,6 +62,24 @@ test('activity hook: outside a helper prints nothing and exits 0', () => {
   const result = run('activity-hook.ts', JSON.stringify({ session_id: 's-1', hook_event_name: 'UserPromptSubmit', prompt: 'hi' }), quietEnv());
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, '');
+});
+
+test('guard: no helper id given exits 0 at once', () => {
+  const result = run('guard.ts', '', quietEnv());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+});
+
+test('guard: a helper that ended without an answer is marked closed; with no session name nothing is sent', () => {
+  const env = quietEnv();
+  const files = helperFiles(env, 'h-1');
+  writeFileMkdir(files.exit, '{"code":1}');
+  const result = spawnSync(process.execPath, [join(scripts, 'guard.ts'), 'h-1', 'no-such-session', tmpdir(), 'default'], { env, encoding: 'utf8', timeout: 60_000 });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(existsSync(files.closed), true);
+  assert.equal(existsSync(files.guardPid), false, 'the guard removes its pid file when it ends');
+  const decisions = readFileSync(logPath(env), 'utf8').trim().split('\n').map((line) => JSON.parse(line).decision);
+  assert.deepEqual(decisions, ['guard-started', 'guard-closed', 'guard-no-parent-name', 'guard-exit-reported-closed']);
 });
 
 test('idle watcher: no helper id given exits 0 at once', () => {

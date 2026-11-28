@@ -4,8 +4,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  appendLog, isSameProcess, lastWriteMs, launchEnv, parsePidRecord, processStartTime, profileReady, pruneHelpers, readOrNull, readPid,
-  readPidRecord, sessionNameOf, waitingOnHelpers, writeAtomic, writeFileMkdir,
+  appendLog, isSameProcess, lastWriteMs, launchEnv, notifierEnv, parsePidRecord, processStartTime, profileReady, pruneHelpers, readOrNull,
+  readPid, readPidRecord, sessionNameOf, waitingOnHelpers, wrapperGoneCheck, writeAtomic, writeFileMkdir,
 } from '../src/real-deps.ts';
 import { dataDir, helperFiles, logPath } from '../src/paths.ts';
 
@@ -70,6 +70,32 @@ test('process start time of this process matches what PowerShell reports for it 
   assert.match(mine ?? '', /^\d+$/);
   assert.equal(processStartTime(process.pid), mine);
   assert.equal(processStartTime(999_999_999), null);
+});
+
+test('notifier environment drops Claude Code and visible-agents variables', () => {
+  assert.deepEqual(notifierEnv({ PATH: 'p', LOCALAPPDATA: 'l', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'h', VA_ROOT: 'r' }), { PATH: 'p', LOCALAPPDATA: 'l' });
+});
+
+test('wrapper-gone check: cheap check every time, start-time check at most once a minute', () => {
+  const dir = tempDir();
+  const path = join(dir, 'wrapper.pid');
+  let t = 0;
+  let alive = true;
+  let start = '1';
+  let fullChecks = 0;
+  const gone = wrapperGoneCheck(path, { alive: () => alive, startTimeOf: () => { fullChecks++; return start; } }, () => t);
+  assert.equal(gone(), true, 'no pid file');
+  writeAtomic(path, '100 1');
+  assert.equal(gone(), false);
+  assert.equal(fullChecks, 1);
+  t = 30_000;
+  start = '2';
+  assert.equal(gone(), false, 'within the minute: only the cheap check');
+  assert.equal(fullChecks, 1);
+  t = 61_000;
+  assert.equal(gone(), true, 'recycled pid caught by the next start-time check');
+  alive = false;
+  assert.equal(gone(), true);
 });
 
 test('log lines are appended as JSON with a time', () => {

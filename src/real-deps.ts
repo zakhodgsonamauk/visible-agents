@@ -1,10 +1,12 @@
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dataDir, helperFiles, logPath, type Env, type HelperFiles } from './paths.ts';
 import { findSessionName, readSessionFiles, sessionsDir } from './sessions.ts';
-import type { Command } from './tab.ts';
+import type { GuardStart } from './gatekeeper.ts';
+import { notifierScript, notifyPlan, notifySettings } from './guard.ts';
+import { encodeCommand, PWSH_ARGS, type Command } from './tab.ts';
 import { ensureTerminalProfile } from './terminal-profile.ts';
 import { waitForHelper, waitForStart, type StartOutcome, type WaitDeps, type WaitLimits, type WaitOutcome } from './wait.ts';
 
@@ -183,6 +185,63 @@ export function lastWriteMs(path: string | undefined): number | null {
   } catch {
     return null;
   }
+}
+
+/** The notifier is a fresh scripted session: none of the caller's Claude Code or visible-agents variables. */
+export function notifierEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(launchEnv(env)).filter(([key]) => !key.startsWith('VA_')));
+}
+
+/**
+ * True once the process in a "PID STARTTIME" file has ended. The cheap alive check runs every time; the start-time
+ * check (a PowerShell run) at most once per `fullEveryMs`, which is when a recycled pid is caught.
+ */
+export function wrapperGoneCheck(path: string, check: ProcessCheck = REAL_PROCESS_CHECK, now = Date.now, fullEveryMs = 60_000): () => boolean {
+  let lastFull = -Infinity;
+  return () => {
+    const record = readPidRecord(path);
+    if (record === null || !check.alive(record.pid)) return true;
+    if (now() - lastFull < fullEveryMs) return false;
+    lastFull = now();
+    return !isSameProcess(record, check);
+  };
+}
+
+export interface NotifierOptions {
+  helperDir: string;
+  /** The helper's working folder; the helper folder is used if it is gone. */
+  cwd: string;
+  permissionMode: string | undefined;
+  env: NodeJS.ProcessEnv;
+}
+
+/**
+ * Sends a message to a named session with a one-shot `claude -p --model haiku` run (checked by the coordinator:
+ * delivered in about 9 s). Rejects with the reason when the run fails.
+ */
+export function notifyWithClaude(options: NotifierOptions): (name: string, text: string) => Promise<boolean> {
+  return (name, text) => {
+    const plan = notifyPlan(name, text, options.helperDir);
+    if (plan.messageFile !== undefined) writeAtomic(plan.messageFile.path, plan.messageFile.content);
+    const settings = join(options.helperDir, 'notify-settings.json');
+    const promptFile = join(options.helperDir, 'notify-prompt.md');
+    writeAtomic(settings, notifySettings(options.helperDir));
+    writeAtomic(promptFile, plan.prompt);
+    const script = notifierScript(promptFile, settings, options.permissionMode);
+    const cwd = existsSync(options.cwd) ? options.cwd : options.helperDir;
+    return new Promise((resolve, reject) => {
+      execFile('pwsh', [...PWSH_ARGS, encodeCommand(script)], { cwd, env: notifierEnv(options.env), timeout: 180_000, windowsHide: true, encoding: 'utf8' }, (error, stdout, stderr) => {
+        if (error === null) resolve(true);
+        else reject(new Error(`${error.message.split('\n')[0]} ${`${stderr}${stdout}`.trim().slice(-300)}`.trim()));
+      });
+    });
+  };
+}
+
+/** Starts the guard for one message-answer helper, detached so it outlives the hook (evaluation F2). */
+export function startGuard(guard: GuardStart): void {
+  const script = join(import.meta.dirname, '..', 'scripts', 'guard.ts');
+  spawn(process.execPath, [script, guard.id, guard.parentSessionId, guard.cwd, guard.permissionMode ?? '-'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
 
 /** Starts the idle closer for one helper, detached so it outlives the hook (proving test T1.9). */
