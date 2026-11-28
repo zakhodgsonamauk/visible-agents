@@ -11,3 +11,7 @@ ESLint: skipped (not installed).
 |---|---|---|---|
 | T0.1 | done (Steps 1, 6, 7 skipped) | de29b22 | No `.claude/settings.json` Stop hook (Step 6, parked by Revision 2 / N12) and no `npm install` (Step 7, needs the user's OK), so no `package-lock.json` yet. `package.json` lists the devDependencies exactly as planned. `.gitignore` already existed with the planned lines plus `spike/out-*.txt`; kept as is. Smoke test passes; tsc (multi-manager copy) passes. |
 | T0.2 | done | 731ea79 | `claude plugin validate .` passes with warnings: marketplace has no top-level description; plugin-directory checks want README.md (T7.1), a LICENSE and an icon. Not fixed here (README is T7.1; LICENSE/icon are not in the plan, see Discovered Work). |
+| T2.1 | done | 9b55718 | Revision 2 applied: `HelperFiles.task`, `HelperFiles.cancelled`, `isInsideFolder`, `claudeDir`. Deleted `test/smoke.test.ts`. Extra tests: `isInsideFolder` (incl. the folder itself), `claudeDir` with and without `CLAUDE_CONFIG_DIR`. |
+| T2.2 | done | 1891a42 | Revision 2 attended check added (`CLAUDE_CODE_SESSION_ATTENDED === '0'` means no screen). Extra tests: `-p` values (`sdk-cli`, `0`), `cli`+`1`. |
+| T2.3 | done | 44cb2b4 | As planned. |
+| T2.4 | done | cfbb1cc | As planned (fields confirmed in T1.4). |
