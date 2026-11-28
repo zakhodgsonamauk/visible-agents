@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { HELPER_RULE, helperSettings, PROMPT_POINTER_LIMIT, promptText } from '../src/setup.ts';
 
 const scriptsDir = join('C:\\plugins', 'visible-agents', 'scripts');
-const helperDir = join('C:\\L','visible-agents', 'helpers', 'x-3f2a');
+const helperDir = join('C:\\L', 'visible-agents', 'helpers', 'x-3f2a');
 const settings = JSON.parse(helperSettings({ id: 'x-3f2a', root: 'root-id', parentSessionId: 'parent-id', scriptsDir, helperDir }));
 
 test('helper settings carry its identity and allow messaging', () => {
