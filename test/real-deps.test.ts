@@ -1,0 +1,93 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { appendLog, lastWriteMs, launchEnv, profileReady, pruneHelpers, readOrNull, readPid, sessionNameOf, writeAtomic, writeFileMkdir } from '../src/real-deps.ts';
+import { dataDir, logPath } from '../src/paths.ts';
+
+const tempDir = () => mkdtempSync(join(tmpdir(), 'va-'));
+
+test('launch environment drops the caller\'s Claude Code variables but keeps agent teams', () => {
+  const env = launchEnv({ PATH: 'p', CLAUDECODE: '1', CLAUDE_PID: '9', CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' });
+  assert.deepEqual(env, { PATH: 'p', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' });
+});
+
+test('atomic write creates folders and the file', () => {
+  const path = join(tempDir(), 'a', 'b.txt');
+  writeAtomic(path, 'hi');
+  assert.equal(readFileSync(path, 'utf8'), 'hi');
+  writeAtomic(path, 'again');
+  assert.equal(readFileSync(path, 'utf8'), 'again');
+});
+
+test('plain write creates folders too', () => {
+  const path = join(tempDir(), 'x', 'y.txt');
+  writeFileMkdir(path, 'ok');
+  assert.equal(readOrNull(path), 'ok');
+  assert.equal(readOrNull(join(tempDir(), 'missing')), null);
+});
+
+test('pid file reading rejects junk', () => {
+  const dir = tempDir();
+  writeAtomic(join(dir, 'good'), '1234\r\n');
+  writeAtomic(join(dir, 'bad'), 'x');
+  assert.equal(readPid(join(dir, 'good')), 1234);
+  assert.equal(readPid(join(dir, 'bad')), null);
+  assert.equal(readPid(join(dir, 'missing')), null);
+});
+
+test('log lines are appended as JSON with a time', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  appendLog(env, { decision: 'a', why: 'b' });
+  appendLog(env, { decision: 'c', why: 'd' });
+  const lines = readFileSync(logPath(env), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(lines.map((line) => line.decision), ['a', 'c']);
+  assert.equal(typeof lines[0].at, 'string');
+});
+
+test('prunes helper folders older than 7 days and keeps fresh ones', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  const helpers = join(dataDir(env), 'helpers');
+  const old = join(helpers, 'old-1');
+  const fresh = join(helpers, 'fresh-1');
+  mkdirSync(old, { recursive: true });
+  mkdirSync(fresh, { recursive: true });
+  writeFileSync(join(old, 'answer.md'), 'x');
+  const eightDaysAgo = new Date(Date.now() - 8 * 24 * 60 * 60_000);
+  utimesSync(old, eightDaysAgo, eightDaysAgo);
+  pruneHelpers(env);
+  assert.equal(existsSync(old), false);
+  assert.equal(existsSync(fresh), true);
+});
+
+test('pruning with no helpers folder does nothing', () => {
+  assert.doesNotThrow(() => pruneHelpers({ LOCALAPPDATA: tempDir() }));
+});
+
+test('Terminal profile: not ready when just installed, ready after that, not ready when it cannot be written', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  assert.equal(profileReady(env), false);
+  assert.equal(profileReady(env), true);
+  // A file where the folder should be: the write fails, and that must not throw (plan review N5).
+  const blocked = tempDir();
+  writeFileSync(join(blocked, 'Microsoft'), 'not a folder');
+  assert.equal(profileReady({ LOCALAPPDATA: blocked }), false);
+});
+
+test('session name is looked up in Claude Code\'s session files', () => {
+  const config = tempDir();
+  mkdirSync(join(config, 'sessions'));
+  writeFileSync(join(config, 'sessions', '111.json'), JSON.stringify({ sessionId: 's-1', name: 'va-scratch-10' }));
+  const nameOf = sessionNameOf({ CLAUDE_CONFIG_DIR: config });
+  assert.equal(nameOf('s-1'), 'va-scratch-10');
+  assert.equal(nameOf('s-2'), null);
+});
+
+test('last write time of a file, or null', () => {
+  const path = join(tempDir(), 'f.jsonl');
+  writeFileSync(path, '{}');
+  assert.equal(typeof lastWriteMs(path), 'number');
+  assert.equal(lastWriteMs(undefined), null);
+  assert.equal(lastWriteMs(join(tempDir(), 'missing')), null);
+});
