@@ -15,3 +15,4 @@ ESLint: skipped (not installed).
 | T2.2 | done | 1891a42 | Revision 2 attended check added (`CLAUDE_CODE_SESSION_ATTENDED === '0'` means no screen). Extra tests: `-p` values (`sdk-cli`, `0`), `cli`+`1`. |
 | T2.3 | done | 44cb2b4 | As planned. |
 | T2.4 | done | cfbb1cc | As planned (fields confirmed in T1.4). |
+| T2.5 | done | 03c2720 | Revision 2 applied: `BUILT_IN_TYPES` (general-purpose, claude, Explore, Plan), `pluginDir` -> `--plugin-dir`, `VA_*` stripped, `cancelled` check before the pid write, kill-on-close Job copied from multi-manager (`VaKillOnCloseJob`, `$vaWhy`, `Enable()` without the process-cap parameter, warning text `visible-agents: ...`), `tabCommand(..., useProfile)`. Original first test used `Explore` and expected `--agent`; changed to a plugin type. Checked by hand: generated wrapper script parses with the PowerShell parser (0 errors) and the C# type compiles with Add-Type (Enable not called). |
