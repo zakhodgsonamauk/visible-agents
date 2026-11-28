@@ -10,3 +10,4 @@ ESLint: skipped (not installed).
 | Task | Status | Commit | Notes |
 |---|---|---|---|
 | T0.1 | done (Steps 1, 6, 7 skipped) | de29b22 | No `.claude/settings.json` Stop hook (Step 6, parked by Revision 2 / N12) and no `npm install` (Step 7, needs the user's OK), so no `package-lock.json` yet. `package.json` lists the devDependencies exactly as planned. `.gitignore` already existed with the planned lines plus `spike/out-*.txt`; kept as is. Smoke test passes; tsc (multi-manager copy) passes. |
+| T0.2 | done | 731ea79 | `claude plugin validate .` passes with warnings: marketplace has no top-level description; plugin-directory checks want README.md (T7.1), a LICENSE and an icon. Not fixed here (README is T7.1; LICENSE/icon are not in the plan, see Discovered Work). |
