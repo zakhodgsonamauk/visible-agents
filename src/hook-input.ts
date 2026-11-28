@@ -14,9 +14,13 @@ export interface AgentCall {
   background: boolean;
 }
 
-/** Proving test T1.4 confirmed `tool_input.run_in_background` marks a background request; change this and its test together. */
+/**
+ * Scripted (-p) runs send `run_in_background: true|false`. Interactive sessions send no flag at all, because there
+ * every helper runs in the background and Claude is told when it finishes (end-to-end test, 2026-11-28). So only an
+ * explicit `false` means "the caller waits".
+ */
 export function isBackground(toolInput: Record<string, unknown>): boolean {
-  return toolInput.run_in_background === true;
+  return toolInput.run_in_background !== false;
 }
 
 export function parseAgentCall(raw: string): AgentCall | null {

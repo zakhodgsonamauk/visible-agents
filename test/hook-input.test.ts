@@ -5,8 +5,15 @@ import { parseAgentCall } from '../src/hook-input.ts';
 const base = {
   session_id: 'b19329fd-cedb', transcript_path: 'C:\\t.jsonl', cwd: 'C:\\proj', permission_mode: 'auto',
   hook_event_name: 'PreToolUse', tool_name: 'Agent',
-  tool_input: { prompt: 'Check the login page', description: 'Check login', subagent_type: 'Explore', model: 'sonnet' },
+  tool_input: { prompt: 'Check the login page', description: 'Check login', subagent_type: 'Explore', model: 'sonnet', run_in_background: false },
 };
+
+test('missing background flag counts as background (interactive sessions send no flag and run every helper in the background)', () => {
+  const { run_in_background: _dropped, ...withoutFlag } = base.tool_input;
+  void _dropped;
+  const call = parseAgentCall(JSON.stringify({ ...base, tool_input: withoutFlag }));
+  assert.equal(call?.background, true);
+});
 
 test('reads an Agent call', () => {
   assert.deepEqual(parseAgentCall(JSON.stringify(base)), {

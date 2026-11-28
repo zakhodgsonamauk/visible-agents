@@ -9,7 +9,7 @@ function input(toolOver: Record<string, unknown> = {}): string {
   return JSON.stringify({
     session_id: 'b19329fd-cedb-4440', transcript_path: 'C:\\t.jsonl', cwd: 'C:\\proj', permission_mode: 'auto',
     hook_event_name: 'PreToolUse', tool_name: 'Agent',
-    tool_input: { prompt: 'Check the login page', description: 'Check login', subagent_type: 'Explore', ...toolOver },
+    tool_input: { prompt: 'Check the login page', description: 'Check login', subagent_type: 'Explore', run_in_background: false, ...toolOver },
   });
 }
 
