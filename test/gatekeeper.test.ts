@@ -151,6 +151,12 @@ test('nested helper opens in the top-level window', async () => {
   assert.deepEqual(f.opened[0].args.slice(0, 2), ['-w', 'va-aaaa1111']);
 });
 
+test('an empty VA_ROOT counts as unset: the starting session picks the window', async () => {
+  const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_ROOT: '' } });
+  await runGatekeeper(input(), f.deps);
+  assert.deepEqual(f.opened[0].args.slice(0, 2), ['-w', 'va-b19329fd']);
+});
+
 test('fork with a conversation record resumes it; without one runs plain', async () => {
   const withRecord = fakeDeps();
   await runGatekeeper(input({ subagent_type: 'fork' }), withRecord.deps);

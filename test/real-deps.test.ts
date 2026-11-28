@@ -14,6 +14,16 @@ const tempDir = () => mkdtempSync(join(tmpdir(), 'va-'));
 test('launch environment drops the caller\'s Claude Code variables but keeps agent teams', () => {
   const env = launchEnv({ PATH: 'p', CLAUDECODE: '1', CLAUDE_PID: '9', CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' });
   assert.deepEqual(env, { PATH: 'p', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' });
+  const hookVars = launchEnv({ PATH: 'p', CLAUDE_PLUGIN_ROOT: 'r', CLAUDE_PLUGIN_DATA: 'd', CLAUDE_PROJECT_DIR: 'c', CLAUDE_ENV_FILE: 'e', CLAUDE_CONFIG_DIR: 'k' });
+  assert.deepEqual(hookVars, { PATH: 'p', CLAUDE_CONFIG_DIR: 'k' }, 'hook variables go too; the config folder stays');
+});
+
+test('the log is rotated once it passes 1 MB', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  writeFileMkdir(logPath(env), 'x'.repeat(1_048_577));
+  appendLog(env, { decision: 'after', why: 'rotate' });
+  assert.equal(readFileSync(`${logPath(env)}.1`, 'utf8').length, 1_048_577);
+  assert.equal(JSON.parse(readFileSync(logPath(env), 'utf8')).decision, 'after');
 });
 
 test('atomic write creates folders and the file', () => {

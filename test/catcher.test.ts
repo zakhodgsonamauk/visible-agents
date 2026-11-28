@@ -69,6 +69,17 @@ test('no text anywhere: a placeholder answer, never an empty one', () => {
   assert.equal(h.written.get(files.answer), EMPTY_ANSWER);
 });
 
+test('a failed activity write does not stop the answer being saved', () => {
+  const f = fake();
+  const write = f.deps.writeAtomic;
+  f.deps.writeAtomic = (path, content) => {
+    if (path === files.activity) throw new Error('EBUSY');
+    write(path, content);
+  };
+  runCatcher({ last_assistant_message: 'Saved anyway.' }, env, f.deps);
+  assert.equal(f.written.get(files.answer), 'Saved anyway.');
+});
+
 test('later replies only update activity', () => {
   const f = fake([files.answer]);
   runCatcher({ last_assistant_message: 'later' }, env, f.deps);

@@ -6,7 +6,7 @@ import { dataDir, helperFiles, logPath, type Env, type HelperFiles } from './pat
 import { findSessionName, readSessionFiles, sessionsDir } from './sessions.ts';
 import type { GuardStart } from './gatekeeper.ts';
 import { notifierScript, notifyPlan, notifySettings } from './guard.ts';
-import { encodeCommand, PWSH_ARGS, type Command } from './tab.ts';
+import { encodeCommand, isCallerClaudeVar, PWSH_ARGS, type Command } from './tab.ts';
 import { ensureTerminalProfile } from './terminal-profile.ts';
 import { waitForHelper, waitForStart, type StartOutcome, type WaitDeps, type WaitLimits, type WaitOutcome } from './wait.ts';
 
@@ -97,9 +97,7 @@ export function isSameProcess(record: PidRecord, check: ProcessCheck = REAL_PROC
 
 /** The caller's Claude Code variables stop a new tab registering for messaging (multi-manager spike). */
 export function launchEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(env).filter(([key]) => !/^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_PID$)/.test(key) || key === 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS'),
-  );
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !isCallerClaudeVar(key)));
 }
 
 /**
@@ -148,9 +146,17 @@ export function waitForStartFiles(files: HelperFiles, limits: WaitLimits): Promi
   return waitForStart(waitDeps(files), limits);
 }
 
+export const LOG_ROTATE_BYTES = 1_048_576;
+
+/** Above 1 MB the log moves to gatekeeper.log.1 (replacing the older one) and a new one starts (evaluation N14). */
 export function appendLog(env: Env, entry: object): void {
   const path = logPath(env);
   mkdirSync(dirname(path), { recursive: true });
+  try {
+    if (statSync(path).size > LOG_ROTATE_BYTES) renameSync(path, `${path}.1`);
+  } catch {
+    // no log yet, or another process just rotated it
+  }
   appendFileSync(path, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
 }
 

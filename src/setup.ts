@@ -42,7 +42,12 @@ export function helperSettings(s: HelperSetup): string {
 /** Windows caps a command line at 32 767 characters, so very long tasks are passed as a pointer to task.md. */
 export const PROMPT_POINTER_LIMIT = 25_000;
 
+/** Length on the command line: quotes and backslashes may be escaped, so they count twice (evaluation N6). */
+function escapedLength(task: string): number {
+  return task.length + (task.match(/["\\]/g)?.length ?? 0);
+}
+
 export function promptText(task: string, taskFile: string): string {
-  if (task.length <= PROMPT_POINTER_LIMIT) return task;
+  if (escapedLength(task) <= PROMPT_POINTER_LIMIT) return task;
   return `Your task is long, so it is in a file. Read ${taskFile} in full first, then do exactly what it says.`;
 }

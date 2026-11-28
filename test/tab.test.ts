@@ -1,8 +1,16 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claudeArgs, escapeForWt, psQuote, tabCommand, wrapperScript, WT_PROFILE } from '../src/tab.ts';
+import { execFileSync } from 'node:child_process';
+import { claudeArgs, escapeForWt, isCallerClaudeVar, psQuote, tabCommand, wrapperScript, WT_PROFILE } from '../src/tab.ts';
 import { helperFiles } from '../src/paths.ts';
 import type { AgentCall } from '../src/hook-input.ts';
+import { notifierScript } from '../src/guard.ts';
+
+/** Number of PowerShell syntax errors in a script (parsed, never run). */
+function parseErrors(script: string): number {
+  const check = `[Console]::InputEncoding = [Text.Encoding]::UTF8; $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([Console]::In.ReadToEnd(), [ref]$null, [ref]$e); $e.Count`;
+  return Number(execFileSync('pwsh', ['-NoProfile', '-NonInteractive', '-Command', check], { input: script, encoding: 'utf8', windowsHide: true }).trim());
+}
 
 const files = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'check-login-3f2a');
 const call: AgentCall = {
@@ -62,6 +70,35 @@ test('tab script records its pid, strips Claude variables, reads the task file a
   assert.match(script, /ReadAllText\('.*prompt\.md'\)/);
   assert.match(script, /& claude '-n' 'x' \$vaPrompt/);
   assert.match(script, /exit\.json/);
+});
+
+test('tab script strips the same caller variables as launchEnv, hook variables included', () => {
+  const script = wrapperScript('x', 'C:\\proj', files, ['-n', 'x']);
+  for (const name of ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE']) {
+    assert.ok(script.includes(`'${name}'`), name);
+    assert.ok(isCallerClaudeVar(name), name);
+  }
+  assert.ok(isCallerClaudeVar('CLAUDE_CODE_ENTRYPOINT'));
+  assert.equal(isCallerClaudeVar('CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS'), false);
+  assert.equal(isCallerClaudeVar('CLAUDE_CONFIG_DIR'), false);
+});
+
+test('tab script with hostile values parses as PowerShell without errors', { skip: process.platform !== 'win32' }, () => {
+  const hostile = "C:\\o'b ‘r’ ‚x‛ ;$env:X `y\" dir";
+  const hostileFiles = helperFiles({ LOCALAPPDATA: hostile }, "id-'1");
+  const script = wrapperScript("id-'1", hostile, hostileFiles, ['-n', "id-'1", '--model', 'a;b$c`d']);
+  assert.equal(parseErrors(script), 0);
+  assert.equal(parseErrors(notifierScript(`${hostileFiles.dir}\\p.md`, `${hostileFiles.dir}\\s.json`, "a'b")), 0);
+  assert.ok(parseErrors("& claude 'unclosed") > 0, 'the check does find errors');
+  assert.ok(parseErrors("& claude 'a’b'") > 0, 'curly quotes reach the parser intact (an unescaped one ends the string)');
+});
+
+test('tab script: a missing exit code counts as success only if claude ran successfully', () => {
+  const script = wrapperScript('x', 'C:\\proj', files, ['-n', 'x']);
+  const ran = script.indexOf('& claude');
+  const ok = script.indexOf('$vaOk = $?');
+  assert.ok(ok > ran, 'success captured right after claude');
+  assert.ok(script.includes('$vaCode = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($vaOk) { 0 } else { 1 }'));
 });
 
 test('tab script records its process start time next to its pid, so a recycled pid is told apart', () => {

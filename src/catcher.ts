@@ -46,7 +46,11 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
   if (id === null) return null;
   const files = helperFiles(env, id);
   const transcript = str(input.transcript_path);
-  deps.writeAtomic(files.activity, JSON.stringify({ busy: false, at: deps.now(), ...(transcript === undefined ? {} : { transcript }) }));
+  try {
+    deps.writeAtomic(files.activity, JSON.stringify({ busy: false, at: deps.now(), ...(transcript === undefined ? {} : { transcript }) }));
+  } catch {
+    // Only the idle clock depends on it; it must not cost the answer (evaluation N12).
+  }
   if (deps.exists(files.answer)) {
     if (!deps.exists(files.deliver) || deps.exists(files.delivered)) return null;
     // This Stop ends the turn in which the helper was asked to send its answer (evaluation F3).

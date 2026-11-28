@@ -104,7 +104,7 @@ function freshHelperId(description: string, deps: GatekeeperDeps): string | null
 }
 
 async function launch(call: AgentCall, id: string, files: HelperFiles, deps: GatekeeperDeps): Promise<void> {
-  const root = deps.env.VA_ROOT ?? call.sessionId;
+  const root = str(deps.env.VA_ROOT) ?? call.sessionId;
   deps.writeFile(files.settings, helperSettings({ id, root, parentSessionId: call.sessionId, scriptsDir: deps.scriptsDir, helperDir: files.dir }));
   deps.writeFile(files.task, call.prompt);
   deps.writeFile(files.prompt, promptText(call.prompt, files.task));
