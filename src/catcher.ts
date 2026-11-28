@@ -20,6 +20,7 @@ export interface CatcherDeps {
   /** True while a background helper this helper started is still working without an answer. */
   waitingOnHelpers: (id: string) => boolean;
   now: () => number;
+  log: (entry: { decision: string; why: string; helper?: string }) => void;
 }
 
 export interface StopOutput {
@@ -33,8 +34,10 @@ function helperIdOf(env: Env): string | null {
   return id !== undefined && id !== '' && env.CLAUDE_CODE_ENTRYPOINT === 'cli' ? id : null;
 }
 
-export function deliverInstruction(parentName: string): string {
-  return `Now deliver your answer: the session that started you is not waiting for it. SendMessage your complete answer above, unchanged, to the session named "${parentName}". Send it once.`;
+/** `answerFile` is given when the answer is an earlier reply, saved in that file, rather than the one just given. */
+export function deliverInstruction(parentName: string, answerFile?: string): string {
+  const what = answerFile === undefined ? 'your complete answer above' : `your answer, which is the full contents of the file ${answerFile},`;
+  return `Now deliver your answer: the session that started you is not waiting for it. SendMessage ${what} unchanged, to the session named "${parentName}". Send it once.`;
 }
 
 /** Stop hook in a helper: saves the first finished reply as the answer. */
@@ -44,7 +47,16 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
   const files = helperFiles(env, id);
   const transcript = str(input.transcript_path);
   deps.writeAtomic(files.activity, JSON.stringify({ busy: false, at: deps.now(), ...(transcript === undefined ? {} : { transcript }) }));
-  if (deps.exists(files.answer)) return null;
+  if (deps.exists(files.answer)) {
+    if (!deps.exists(files.deliver) || deps.exists(files.delivered)) return null;
+    // This Stop ends the turn in which the helper was asked to send its answer (evaluation F3).
+    if (deps.exists(files.deliveryAsked)) {
+      deps.writeAtomic(files.delivered, '');
+      return null;
+    }
+    // Saved without being asked to send it: caught on an already-blocked Stop, or the wait limit passed later (N1, N2).
+    return askDelivery(id, env, deps, files.answer);
+  }
   // A reply given while its own helpers are still working is an interim one; the answer comes after theirs arrive.
   if (deps.waitingOnHelpers(id)) return null;
 
@@ -52,10 +64,20 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
   deps.writeAtomic(files.answer, str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER);
   deps.startIdleWatcher(id);
 
-  if (!deps.exists(files.deliver) || input.stop_hook_active === true) return null;
+  return deps.exists(files.deliver) ? askDelivery(id, env, deps) : null;
+}
+
+/** Blocks the Stop once with the delivery instruction. The delivery-asked marker, not stop_hook_active, prevents a loop. */
+function askDelivery(id: string, env: Env, deps: CatcherDeps, answerFile?: string): StopOutput | null {
   const parent = str(env.VA_PARENT_SESSION);
   const parentName = parent === undefined ? null : deps.sessionName(parent);
-  return parentName === null ? null : { decision: 'block', reason: deliverInstruction(parentName) };
+  if (parentName === null) {
+    // Asked again at the next Stop, and the guard tries once more when the helper ends (evaluation N3).
+    deps.log({ decision: 'deliver-skipped', why: 'starting session has no messaging name now', helper: id });
+    return null;
+  }
+  deps.writeAtomic(helperFiles(env, id).deliveryAsked, '');
+  return { decision: 'block', reason: deliverInstruction(parentName, answerFile) };
 }
 
 /** UserPromptSubmit hook in a helper: the person typed something, so it is busy and the idle clock restarts. */

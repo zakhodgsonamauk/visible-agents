@@ -7,6 +7,7 @@ import { checkScreen } from './screen.ts';
 import { HELPER_RULE, helperSettings, promptText } from './setup.ts';
 import { claudeArgs, tabCommand, wrapperScript, type Command } from './tab.ts';
 import { DEFAULT_LIMITS, type StartOutcome, type WaitLimits, type WaitOutcome } from './wait.ts';
+import { str } from './util.ts';
 
 export type HookOutput =
   | { hookSpecificOutput: { hookEventName: 'PreToolUse'; permissionDecision: 'deny'; permissionDecisionReason: string } }
@@ -35,6 +36,8 @@ export interface GatekeeperDeps {
   /** Set when the plugin was loaded with --plugin-dir, so helpers load it the same way. */
   pluginDir?: string;
   fileExists: (path: string) => boolean;
+  /** A file's text, or null when it cannot be read. */
+  readFile: (path: string) => string | null;
   /** Current messaging name of a running session, or null when it has none. */
   sessionName: (sessionId: string) => string | null;
   /** Installs the Terminal profile if missing; true only if it was already there (Terminal reads new profiles on restart). */
@@ -67,6 +70,15 @@ function cancelTab(files: HelperFiles, deps: GatekeeperDeps): boolean {
   return !deps.fileExists(files.wrapperPid);
 }
 
+/**
+ * A helper that starts message-answer helpers of its own is not finished until they have delivered (end-to-end
+ * test). Recorded only once the child's tab is running, so a child that never ran is never waited on (F3).
+ */
+function recordChild(id: string, deps: GatekeeperDeps): void {
+  const parentHelper = str(deps.env.VA_HELPER_ID);
+  if (parentHelper !== undefined) safe(() => deps.writeFile(join(helperFiles(deps.env, parentHelper).children, id), ''));
+}
+
 /** Helper folders are kept for 7 days; reusing one would hand back its old answer (evaluation F4). */
 function freshHelperId(description: string, deps: GatekeeperDeps): string | null {
   for (let tries = 0; tries < 8; tries++) {
@@ -83,11 +95,6 @@ async function launch(call: AgentCall, id: string, files: HelperFiles, deps: Gat
   deps.writeFile(files.prompt, promptText(call.prompt, files.task));
   deps.writeFile(files.rule, HELPER_RULE);
   if (call.background) deps.writeFile(files.deliver, '');
-  // A helper that starts background helpers of its own is not finished until they answer (end-to-end test).
-  const parentHelper = deps.env.VA_HELPER_ID;
-  if (call.background && parentHelper !== undefined && parentHelper !== '') {
-    deps.writeFile(join(helperFiles(deps.env, parentHelper).children, id), '');
-  }
   const script = wrapperScript(id, call.cwd, files, claudeArgs(call, id, files, deps.pluginDir));
   await deps.openTab(tabCommand(deps.wtPath, windowName(root), id, call.cwd, script, deps.profileReady()));
 }
@@ -150,6 +157,7 @@ export async function runGatekeeper(raw: string, deps: GatekeeperDeps): Promise<
       log({ decision: 'never-started', why: 'background request', helper: id });
       return notStarted();
     }
+    recordChild(id, deps);
     log({ decision: 'started-background', why: 'background request', helper: id });
     return deny(startedReason(id));
   }
@@ -169,9 +177,18 @@ export async function runGatekeeper(raw: string, deps: GatekeeperDeps): Promise<
       return deny(answerReason(id, outcome.text));
     case 'closed':
       return deny(closedReason(id));
-    case 'timeout':
+    case 'timeout': {
       safe(() => deps.writeFile(files.deliver, ''));
+      // The catcher saves the answer before it looks for the deliver flag, so an answer saved just now is seen
+      // here or by the catcher, possibly both (evaluation N1). Returned here, it must not be sent again as well.
+      const late = deps.readFile(files.answer);
+      if (late !== null) {
+        safe(() => deps.writeFile(files.delivered, ''));
+        return deny(answerReason(id, late));
+      }
+      recordChild(id, deps);
       return deny(timeoutReason(id, Math.round(limits.limitMs / 60_000), messageable));
+    }
     case 'never-started':
       cancelTab(files, deps);
       return notStarted();

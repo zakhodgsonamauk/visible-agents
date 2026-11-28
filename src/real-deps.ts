@@ -191,8 +191,18 @@ export function startIdleWatcher(id: string): void {
   spawn(process.execPath, [script, id], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
 
-/** A child counts while its tab is alive without an answer, or for its first minute before the tab records its pid. */
-export function waitingOnHelpers(env: Env, now = Date.now, check: ProcessCheck = REAL_PROCESS_CHECK): (id: string) => boolean {
+/** True while the process recorded in a "PID STARTTIME" file is still running. */
+function recordedProcessRunning(path: string, check: ProcessCheck): boolean {
+  const record = readPidRecord(path);
+  return record !== null && isSameProcess(record, check);
+}
+
+/**
+ * A child counts as pending until its answer has been delivered or it was reported closed (evaluation F3): an
+ * answer.md alone is not enough, because the child sends its message in a later turn. A child whose tab is gone
+ * still counts while its guard runs, since the guard will report it; with no guard left, it no longer counts.
+ */
+export function waitingOnHelpers(env: Env, check: ProcessCheck = REAL_PROCESS_CHECK): (id: string) => boolean {
   return (id) => {
     let children: string[];
     try {
@@ -202,14 +212,8 @@ export function waitingOnHelpers(env: Env, now = Date.now, check: ProcessCheck =
     }
     return children.some((child) => {
       const files = helperFiles(env, child);
-      if (existsSync(files.answer) || existsSync(files.exit)) return false;
-      const record = readPidRecord(files.wrapperPid);
-      if (record !== null) return isSameProcess(record, check);
-      try {
-        return now() - statSync(files.dir).mtimeMs < 60_000;
-      } catch {
-        return false;
-      }
+      if (existsSync(files.delivered) || existsSync(files.closed)) return false;
+      return recordedProcessRunning(files.wrapperPid, check) || recordedProcessRunning(files.guardPid, check);
     });
   };
 }

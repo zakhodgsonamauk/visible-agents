@@ -19,6 +19,7 @@ if (process.env.VA_HELPER_ID) {
       sessionName: sessionNameOf(process.env),
       waitingOnHelpers: waitingOnHelpers(process.env),
       now: Date.now,
+      log: (entry) => appendLog(process.env, entry),
     });
     if (output !== null) process.stdout.write(JSON.stringify(output));
   } catch (error) {

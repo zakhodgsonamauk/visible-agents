@@ -48,6 +48,14 @@ export interface HelperFiles {
   cancelled: string;
   /** One empty file per background helper this helper started; its answer waits until they have answered. */
   children: string;
+  /** Written by the catcher when it asks the helper to send its answer as a message. */
+  deliveryAsked: string;
+  /** Written once a message answer has gone out (on the Stop after the delivery turn, or by the guard). */
+  delivered: string;
+  /** Written by the guard when a message helper ended without an answer. */
+  closed: string;
+  /** Written by the guard: its own "PID STARTTIME", so others can tell whether it is still watching. */
+  guardPid: string;
 }
 
 export function helperFiles(env: Env, id: string): HelperFiles {
@@ -65,5 +73,9 @@ export function helperFiles(env: Env, id: string): HelperFiles {
     deliver: join(dir, 'deliver-by-message'),
     cancelled: join(dir, 'cancelled'),
     children: join(dir, 'children'),
+    deliveryAsked: join(dir, 'delivery-asked'),
+    delivered: join(dir, 'delivered'),
+    closed: join(dir, 'closed'),
+    guardPid: join(dir, 'guard.pid'),
   };
 }

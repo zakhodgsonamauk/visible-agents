@@ -35,6 +35,7 @@ function fakeDeps(over: Partial<GatekeeperDeps> = {}) {
     scriptsDir,
     // Only the starting session's conversation record exists; no helper folder is taken yet.
     fileExists: (path) => path === 'C:\\t.jsonl',
+    readFile: () => null,
     sessionName: () => 'parent-name',
     profileReady: () => true,
     prune: () => { pruned++; },
@@ -225,6 +226,31 @@ test("a background helper started by a helper is recorded as that helper's child
   await runGatekeeper(input({ run_in_background: true }), f.deps);
   const outer = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1');
   assert.ok(f.written.has(join(outer.children, 'check-login-3f2a')));
+});
+
+test('a child is recorded only once its tab has started', async () => {
+  const env = { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'outer-1' };
+  const outer = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1');
+  const neverStarted = fakeDeps({ env, waitForStart: async () => 'never-started' });
+  await runGatekeeper(input({ run_in_background: true }), neverStarted.deps);
+  assert.equal([...neverStarted.written.keys()].some((path) => path.startsWith(outer.children)), false);
+  const failed = fakeDeps({ env, openTab: async () => { throw new Error('spawn wt.exe ENOENT'); } });
+  await runGatekeeper(input({ run_in_background: true }), failed.deps);
+  assert.equal([...failed.written.keys()].some((path) => path.startsWith(outer.children)), false);
+});
+
+test('a waiting helper started by a helper that passes the wait limit becomes its child (its answer comes by message)', async () => {
+  const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'outer-1' }, waitFor: async () => ({ kind: 'timeout' }) });
+  await runGatekeeper(input(), f.deps);
+  assert.ok(f.written.has(join(helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1').children, 'check-login-3f2a')));
+});
+
+test('an answer saved just as the wait limit passes is returned, and marked delivered so it is not sent again', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'timeout' }), readFile: (path) => (path === files.answer ? 'Just made it.' : null) });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.ok(reasonOf(output).endsWith('Just made it.'));
+  assert.ok(f.written.has(files.deliver));
+  assert.ok(f.written.has(files.delivered));
 });
 
 test('a waiting helper started by a helper is not recorded as a child', async () => {

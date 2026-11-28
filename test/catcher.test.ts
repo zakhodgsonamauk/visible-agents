@@ -11,7 +11,9 @@ function fake(existing: string[] = [], over: Partial<CatcherDeps> = {}) {
   const present = new Set(existing);
   const watchers: string[] = [];
   const asked: string[] = [];
+  const logs: { decision: string; why: string }[] = [];
   const deps: CatcherDeps = {
+    log: (entry) => { logs.push(entry); },
     exists: (path) => present.has(path) || written.has(path),
     writeAtomic: (path, content) => { written.set(path, content); },
     lastAssistantText: () => 'from transcript',
@@ -21,7 +23,7 @@ function fake(existing: string[] = [], over: Partial<CatcherDeps> = {}) {
     now: () => 1000,
     ...over,
   };
-  return { deps, written, watchers, asked };
+  return { deps, written, watchers, asked, logs };
 }
 
 test('does nothing outside a helper, or in a screenless run inside one', () => {
@@ -82,13 +84,40 @@ test('message delivery: blocks the stop once with an instruction naming the star
   assert.equal(output?.reason, deliverInstruction('va-scratch-10'));
   assert.match(output?.reason ?? '', /"va-scratch-10"/);
   assert.deepEqual(f.asked, ['parent-id']);
-  assert.equal(runCatcher({ last_assistant_message: 'x', stop_hook_active: true }, env, fake([files.deliver]).deps), null);
+  assert.ok(f.written.has(files.deliveryAsked));
+  assert.equal(f.written.has(files.delivered), false, 'not delivered until the delivery turn has ended');
 });
 
-test('message delivery: no block when the starting session has no messaging name', () => {
+test('message delivery: the Stop after the delivery turn marks the answer delivered, and nothing more is asked', () => {
+  const f = fake([files.deliver, files.answer, files.deliveryAsked]);
+  assert.equal(runCatcher({ last_assistant_message: 'Sent.', stop_hook_active: true }, env, f.deps), null);
+  assert.ok(f.written.has(files.delivered));
+  assert.equal(f.written.has(files.answer), false);
+  const later = fake([files.deliver, files.answer, files.deliveryAsked, files.delivered]);
+  assert.equal(runCatcher({ last_assistant_message: 'follow-up reply' }, env, later.deps), null);
+  assert.equal(later.written.has(files.delivered), false);
+});
+
+test('message delivery: asked even when the answer is caught on a Stop another hook already blocked (stop_hook_active)', () => {
+  const f = fake([files.deliver]);
+  assert.equal(runCatcher({ last_assistant_message: 'x', stop_hook_active: true }, env, f.deps)?.decision, 'block');
+  assert.equal(f.written.get(files.answer), 'x');
+});
+
+test('message delivery: an answer saved before delivery was needed (wait limit passed) is asked for at the next Stop', () => {
+  const f = fake([files.deliver, files.answer]);
+  const reason = runCatcher({ last_assistant_message: 'later' }, env, f.deps)?.reason;
+  assert.equal(reason, deliverInstruction('va-scratch-10', files.answer));
+  assert.ok(reason?.includes(files.answer), 'points at the saved answer, not the reply just given');
+  assert.ok(f.written.has(files.deliveryAsked));
+});
+
+test('message delivery: no block when the starting session has no messaging name, and it is logged', () => {
   const f = fake([files.deliver], { sessionName: () => null });
   assert.equal(runCatcher({ last_assistant_message: 'x' }, env, f.deps), null);
   assert.equal(f.written.get(files.answer), 'x');
+  assert.equal(f.written.has(files.deliveryAsked), false, 'asked again at a later Stop');
+  assert.equal(f.logs.at(-1)?.decision, 'deliver-skipped');
 });
 
 test('message delivery: no block without the deliver flag, or without a parent session', () => {

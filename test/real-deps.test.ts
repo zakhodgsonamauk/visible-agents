@@ -135,22 +135,26 @@ test('a helper is waiting on its own helpers only while one is alive and has not
     const c = helperFiles(env, id);
     for (const [key, content] of Object.entries(files)) writeFileMkdir((c as unknown as Record<string, string>)[key], content);
   };
-  const waiting = waitingOnHelpers(env);
+  // Pids 100-199 are "alive" and started at time "1"; anything else is dead.
+  const check = { alive: (pid: number) => pid >= 100 && pid < 200, startTimeOf: () => '1' };
+  const waiting = waitingOnHelpers(env, check);
   assert.equal(waiting('outer'), false, 'no children folder');
-  child('answered', { answer: 'done', wrapperPid: String(process.pid) });
-  child('dead', { wrapperPid: '999999' });
-  assert.equal(waiting('outer'), false, 'answered and dead children do not count');
-  child('alive', { wrapperPid: String(process.pid) });
-  assert.equal(waiting('outer'), true, 'a live child without an answer counts');
+  child('delivered', { answer: 'done', delivered: '', wrapperPid: '100 1' });
+  child('closed', { closed: '', wrapperPid: '999 1' });
+  child('dead-unwatched', { wrapperPid: '999 1' });
+  child('recycled-unwatched', { wrapperPid: '101 2' });
+  assert.equal(waiting('outer'), false, 'delivered and closed children, and gone ones nothing is watching, do not count');
+  child('answered-not-yet-sent', { answer: 'done', wrapperPid: '102 1' });
+  assert.equal(waiting('outer'), true, 'an answer is not delivered until its delivery turn has ended (evaluation F3)');
 });
 
-test('a child whose tab has not recorded its pid counts only for its first minute', () => {
+test('a gone child still counts while its guard is running: the guard will report it', () => {
   const env = { LOCALAPPDATA: tempDir() };
-  const outer = helperFiles(env, 'outer');
-  writeFileMkdir(join(outer.children, 'starting'), '');
-  writeFileMkdir(helperFiles(env, 'starting').settings, '{}');
-  assert.equal(waitingOnHelpers(env)('outer'), true);
-  const old = (Date.now() - 120_000) / 1000;
-  utimesSync(helperFiles(env, 'starting').dir, old, old);
-  assert.equal(waitingOnHelpers(env)('outer'), false);
+  const check = { alive: (pid: number) => pid === 500, startTimeOf: () => '1' };
+  writeFileMkdir(join(helperFiles(env, 'outer').children, 'dead'), '');
+  writeFileMkdir(helperFiles(env, 'dead').wrapperPid, '999 1');
+  writeFileMkdir(helperFiles(env, 'dead').guardPid, '500 1');
+  assert.equal(waitingOnHelpers(env, check)('outer'), true);
+  writeFileMkdir(helperFiles(env, 'dead').guardPid, '500 2');
+  assert.equal(waitingOnHelpers(env, check)('outer'), false, 'a recycled guard pid is not a guard');
 });

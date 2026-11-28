@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { text } from 'node:stream/consumers';
 import { runGatekeeper } from '../src/gatekeeper.ts';
 import { claudeDir, isInsideFolder } from '../src/paths.ts';
-import { appendLog, openTab, profileReady, pruneHelpers, sessionNameOf, waitForFiles, waitForStartFiles, writeFileMkdir } from '../src/real-deps.ts';
+import { appendLog, openTab, profileReady, pruneHelpers, readOrNull, sessionNameOf, waitForFiles, waitForStartFiles, writeFileMkdir } from '../src/real-deps.ts';
 import { fallbackWarning } from '../src/reasons.ts';
 
 const scriptsDir = import.meta.dirname;
@@ -27,6 +27,7 @@ try {
     scriptsDir,
     ...(installed ? {} : { pluginDir: pluginRoot }),
     fileExists: existsSync,
+    readFile: readOrNull,
     sessionName: sessionNameOf(process.env),
     profileReady: () => profileReady(),
     prune: () => pruneHelpers(process.env),
