@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -29,12 +29,31 @@ export function readOrNull(path: string): string | null {
   }
 }
 
-export function readPid(path: string): number | null {
-  const text = readOrNull(path);
-  const pid = text === null ? Number.NaN : Number.parseInt(text.trim(), 10);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+/** A recorded process: its pid and, when known, its start time (Windows file time, kept as text: too big for a number). */
+export interface PidRecord {
+  pid: number;
+  startTime: string | null;
 }
 
+/** Reads "PID" or "PID STARTTIME". */
+export function parsePidRecord(text: string | null): PidRecord | null {
+  if (text === null) return null;
+  const [first, second] = text.trim().split(/\s+/);
+  if (first === undefined || !/^\d+$/.test(first)) return null;
+  const pid = Number.parseInt(first, 10);
+  if (pid <= 0) return null;
+  return { pid, startTime: second !== undefined && /^\d+$/.test(second) ? second : null };
+}
+
+export function readPidRecord(path: string): PidRecord | null {
+  return parsePidRecord(readOrNull(path));
+}
+
+export function readPid(path: string): number | null {
+  return readPidRecord(path)?.pid ?? null;
+}
+
+/** Cheap check that some process has this pid. Windows reuses pids, so it can be a different process. */
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -42,6 +61,36 @@ export function isAlive(pid: number): boolean {
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === 'EPERM';
   }
+}
+
+/** Start time of a running process as a Windows file time, or null when there is none. Costs a PowerShell run (about 1 s). */
+export function processStartTime(pid: number): string | null {
+  try {
+    const out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToFileTimeUtc()`], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 15_000,
+    });
+    const time = out.trim();
+    return /^\d+$/.test(time) ? time : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface ProcessCheck {
+  alive: (pid: number) => boolean;
+  startTimeOf: (pid: number) => string | null;
+}
+
+export const REAL_PROCESS_CHECK: ProcessCheck = { alive: isAlive, startTimeOf: processStartTime };
+
+/**
+ * True only while the recorded process is still running: the pid is alive and, when a start time was recorded,
+ * the live process started then. A pid reused by another program has a different start time (evaluation F5).
+ */
+export function isSameProcess(record: PidRecord, check: ProcessCheck = REAL_PROCESS_CHECK): boolean {
+  if (!check.alive(record.pid)) return false;
+  if (record.startTime === null) return true;
+  return check.startTimeOf(record.pid) === record.startTime;
 }
 
 /** The caller's Claude Code variables stop a new tab registering for messaging (multi-manager spike). */
@@ -134,7 +183,7 @@ export function startIdleWatcher(id: string): void {
 }
 
 /** A child counts while its tab is alive without an answer, or for its first minute before the tab records its pid. */
-export function waitingOnHelpers(env: Env, now = Date.now): (id: string) => boolean {
+export function waitingOnHelpers(env: Env, now = Date.now, check: ProcessCheck = REAL_PROCESS_CHECK): (id: string) => boolean {
   return (id) => {
     let children: string[];
     try {
@@ -145,8 +194,8 @@ export function waitingOnHelpers(env: Env, now = Date.now): (id: string) => bool
     return children.some((child) => {
       const files = helperFiles(env, child);
       if (existsSync(files.answer) || existsSync(files.exit)) return false;
-      const pid = readPid(files.wrapperPid);
-      if (pid !== null) return isAlive(pid);
+      const record = readPidRecord(files.wrapperPid);
+      if (record !== null) return isSameProcess(record, check);
       try {
         return now() - statSync(files.dir).mtimeMs < 60_000;
       } catch {

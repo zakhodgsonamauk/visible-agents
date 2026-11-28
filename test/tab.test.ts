@@ -64,6 +64,11 @@ test('tab script records its pid, strips Claude variables, reads the task file a
   assert.match(script, /exit\.json/);
 });
 
+test('tab script records its process start time next to its pid, so a recycled pid is told apart', () => {
+  const script = wrapperScript('x', 'C:\\proj', files, ['-n', 'x']);
+  assert.ok(script.includes(`[IO.File]::WriteAllText(${psQuote(files.wrapperPid)}, "$PID $((Get-Process -Id $PID).StartTime.ToFileTimeUtc())")`));
+});
+
 test('tab script exits at once when cancelled, before it records its pid', () => {
   const script = wrapperScript('x', 'C:\\proj', files, ['-n', 'x']);
   const cancelled = script.indexOf(`if (Test-Path -LiteralPath ${psQuote(files.cancelled)}) { exit 0 }`);

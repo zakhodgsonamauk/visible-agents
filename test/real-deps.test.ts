@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendLog, lastWriteMs, launchEnv, profileReady, pruneHelpers, readOrNull, readPid, sessionNameOf, waitingOnHelpers, writeAtomic, writeFileMkdir } from '../src/real-deps.ts';
+import {
+  appendLog, isSameProcess, lastWriteMs, launchEnv, parsePidRecord, processStartTime, profileReady, pruneHelpers, readOrNull, readPid,
+  readPidRecord, sessionNameOf, waitingOnHelpers, writeAtomic, writeFileMkdir,
+} from '../src/real-deps.ts';
 import { dataDir, helperFiles, logPath } from '../src/paths.ts';
 
 const tempDir = () => mkdtempSync(join(tmpdir(), 'va-'));
@@ -35,6 +38,38 @@ test('pid file reading rejects junk', () => {
   assert.equal(readPid(join(dir, 'good')), 1234);
   assert.equal(readPid(join(dir, 'bad')), null);
   assert.equal(readPid(join(dir, 'missing')), null);
+});
+
+test('pid file with a start time: the pid still reads, and the start time is kept as text', () => {
+  const dir = tempDir();
+  writeAtomic(join(dir, 'pid'), '51216 134403822711705305');
+  assert.equal(readPid(join(dir, 'pid')), 51216);
+  assert.deepEqual(readPidRecord(join(dir, 'pid')), { pid: 51216, startTime: '134403822711705305' });
+  writeAtomic(join(dir, 'old'), '1234\r\n');
+  assert.deepEqual(readPidRecord(join(dir, 'old')), { pid: 1234, startTime: null });
+  assert.equal(readPidRecord(join(dir, 'missing')), null);
+  assert.equal(parsePidRecord('x 5'), null);
+});
+
+test('same process: alive with the recorded start time; a recycled pid has another start time', () => {
+  const check = (alive: boolean, start: string | null) => {
+    const asked: number[] = [];
+    return { asked, check: { alive: () => alive, startTimeOf: (pid: number) => { asked.push(pid); return start; } } };
+  };
+  const dead = check(false, '1');
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, dead.check), false);
+  assert.deepEqual(dead.asked, [], 'a dead pid needs no PowerShell run');
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, '1').check), true);
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, '2').check), false, 'recycled pid');
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, null).check), false, 'gone between the two checks');
+  assert.equal(isSameProcess({ pid: 7, startTime: null }, check(true, '2').check), true, 'old pid file without a start time');
+});
+
+test('process start time of this process matches what PowerShell reports for it twice, and a missing pid has none', { skip: process.platform !== 'win32' }, () => {
+  const mine = processStartTime(process.pid);
+  assert.match(mine ?? '', /^\d+$/);
+  assert.equal(processStartTime(process.pid), mine);
+  assert.equal(processStartTime(999_999_999), null);
 });
 
 test('log lines are appended as JSON with a time', () => {

@@ -93,8 +93,9 @@ export function wrapperScript(id: string, cwd: string, files: HelperFiles, args:
     `$ErrorActionPreference = 'Continue'`,
     // The gatekeeper gave up on this tab (it started too late) and the hidden helper runs instead.
     `if (Test-Path -LiteralPath ${psQuote(files.cancelled)}) { exit 0 }`,
-    // Windows Terminal re-hosts the tab, so the gatekeeper never learns this pid: record it here.
-    `[IO.File]::WriteAllText(${psQuote(files.wrapperPid)}, "$PID")`,
+    // Windows Terminal re-hosts the tab, so the gatekeeper never learns this pid: record it here. The start time
+    // tells this process apart from a later one that reuses the pid (evaluation F5).
+    `[IO.File]::WriteAllText(${psQuote(files.wrapperPid)}, "$PID $((Get-Process -Id $PID).StartTime.ToFileTimeUtc())")`,
     jobSnippet(),
     STRIP_ENV,
     `Set-Location -LiteralPath ${psQuote(cwd)}`,
