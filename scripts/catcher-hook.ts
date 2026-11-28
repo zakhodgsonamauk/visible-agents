@@ -4,10 +4,13 @@ import { text } from 'node:stream/consumers';
 import { runCatcher, type StopInput } from '../src/catcher.ts';
 import { appendLog, readOrNull, sessionNameOf, startIdleWatcher, waitingOnHelpers, writeAtomic } from '../src/real-deps.ts';
 import { lastAssistantTextFrom } from '../src/transcript.ts';
+import { isRecord } from '../src/util.ts';
 
-if (process.env.VA_HELPER_ID) {
+// Screenless runs inside a helper inherit VA_HELPER_ID; only the helper's own interactive session counts (N11).
+if (process.env.VA_HELPER_ID && process.env.CLAUDE_CODE_ENTRYPOINT === 'cli') {
   try {
-    const input = JSON.parse(await text(process.stdin)) as StopInput;
+    const data: unknown = JSON.parse(await text(process.stdin));
+    const input: StopInput = isRecord(data) ? data : {};
     const output = runCatcher(input, process.env, {
       exists: existsSync,
       writeAtomic,
@@ -19,6 +22,7 @@ if (process.env.VA_HELPER_ID) {
       sessionName: sessionNameOf(process.env),
       waitingOnHelpers: waitingOnHelpers(process.env),
       now: Date.now,
+      log: (entry) => appendLog(process.env, entry),
     });
     if (output !== null) process.stdout.write(JSON.stringify(output));
   } catch (error) {

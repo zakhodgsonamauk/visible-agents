@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { runGatekeeper, type GatekeeperDeps, type LogEntry } from '../src/gatekeeper.ts';
+import { runGatekeeper, type GatekeeperDeps, type GuardStart, type LogEntry } from '../src/gatekeeper.ts';
 import { helperFiles } from '../src/paths.ts';
 import { WT_PROFILE, type Command } from '../src/tab.ts';
 
@@ -20,7 +20,9 @@ function fakeDeps(over: Partial<GatekeeperDeps> = {}) {
   const opened: Command[] = [];
   const logs: LogEntry[] = [];
   let waited = 0;
+  let startWaits = 0;
   let pruned = 0;
+  const guards: GuardStart[] = [];
   const deps: GatekeeperDeps = {
     env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli' },
     platform: 'win32',
@@ -29,15 +31,19 @@ function fakeDeps(over: Partial<GatekeeperDeps> = {}) {
     writeFile: (path, content) => { written.set(path, content); },
     openTab: async (command) => { opened.push(command); },
     waitFor: async () => { waited++; return { kind: 'answer', text: 'All good.' }; },
+    waitForStart: async () => { startWaits++; return 'started'; },
+    startGuard: (guard) => { guards.push(guard); },
     log: (entry) => { logs.push(entry); },
     scriptsDir,
-    fileExists: () => true,
+    // Only the starting session's conversation record exists; no helper folder is taken yet.
+    fileExists: (path) => path === 'C:\\t.jsonl',
+    readFile: () => null,
     sessionName: () => 'parent-name',
     profileReady: () => true,
     prune: () => { pruned++; },
     ...over,
   };
-  return { deps, written, opened, logs, waited: () => waited, pruned: () => pruned };
+  return { deps, written, opened, logs, guards, waited: () => waited, startWaits: () => startWaits, pruned: () => pruned };
 }
 
 const files = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'check-login-3f2a');
@@ -93,12 +99,41 @@ test('a very long task goes in task.md and the prompt points at it', async () =>
   assert.ok((f.written.get(files.prompt) ?? '').includes(files.task));
 });
 
-test('background request: returns at once and marks the answer for message delivery', async () => {
+test('background request: returns once the tab has started, and marks the answer for message delivery', async () => {
   const f = fakeDeps();
   const output = await runGatekeeper(input({ run_in_background: true }), f.deps);
   assert.match(reasonOf(output), /will arrive as a message/);
   assert.equal(f.waited(), 0);
+  assert.equal(f.startWaits(), 1);
   assert.ok(f.written.has(files.deliver));
+  assert.equal(f.written.has(files.cancelled), false);
+  assert.equal(f.logs.at(-1)?.decision, 'started-background');
+});
+
+test('background request whose tab never starts: marks it cancelled and the hidden helper runs, with a warning', async () => {
+  const f = fakeDeps({ waitForStart: async () => 'never-started' });
+  const output = await runGatekeeper(input({ run_in_background: true }), f.deps);
+  assert.deepEqual(output, { systemMessage: 'visible-agents: could not open a tab for this helper (the tab did not start within 30 seconds), so it runs hidden as usual.' });
+  assert.ok(f.written.has(files.cancelled));
+  assert.equal(f.logs.at(-1)?.decision, 'never-started');
+});
+
+test('background request: the start wait failing outright counts as never started', async () => {
+  const f = fakeDeps({ waitForStart: async () => { throw new Error('EPERM'); } });
+  const output = await runGatekeeper(input({ run_in_background: true }), f.deps);
+  assert.match((output as { systemMessage: string }).systemMessage, /runs hidden as usual/);
+  assert.ok(f.written.has(files.cancelled));
+});
+
+test('a tab whose pid appears just as it is cancelled has started after all (it checks cancelled first)', async () => {
+  const late = (written: Map<string, string>) => (path: string) => path === files.wrapperPid && written.has(files.cancelled);
+  const bg = fakeDeps({ waitForStart: async () => 'never-started' });
+  bg.deps.fileExists = late(bg.written);
+  assert.match(reasonOf(await runGatekeeper(input({ run_in_background: true }), bg.deps)), /will arrive as a message/);
+  let waits = 0;
+  const waiting = fakeDeps({ waitFor: async () => (++waits === 1 ? { kind: 'never-started' } : { kind: 'answer', text: 'Late but done.' }) });
+  waiting.deps.fileExists = late(waiting.written);
+  assert.ok(reasonOf(await runGatekeeper(input(), waiting.deps)).endsWith('Late but done.'));
 });
 
 test('background request from a session with no messaging name: waits and returns the answer', async () => {
@@ -114,6 +149,12 @@ test('nested helper opens in the top-level window', async () => {
   const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_ROOT: 'aaaa1111-2222' } });
   await runGatekeeper(input(), f.deps);
   assert.deepEqual(f.opened[0].args.slice(0, 2), ['-w', 'va-aaaa1111']);
+});
+
+test('an empty VA_ROOT counts as unset: the starting session picks the window', async () => {
+  const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_ROOT: '' } });
+  await runGatekeeper(input(), f.deps);
+  assert.deepEqual(f.opened[0].args.slice(0, 2), ['-w', 'va-b19329fd']);
 });
 
 test('fork with a conversation record resumes it; without one runs plain', async () => {
@@ -195,9 +236,76 @@ test("a background helper started by a helper is recorded as that helper's child
   assert.ok(f.written.has(join(outer.children, 'check-login-3f2a')));
 });
 
+test('background helper that started: a guard watches it, with the starting session, folder and permission mode', async () => {
+  const f = fakeDeps();
+  await runGatekeeper(input({ run_in_background: true }), f.deps);
+  assert.deepEqual(f.guards, [{ id: 'check-login-3f2a', parentSessionId: 'b19329fd-cedb-4440', cwd: 'C:\\proj', permissionMode: 'auto' }]);
+});
+
+test('no guard for a tab that never started, or for a waiting helper that answered', async () => {
+  const never = fakeDeps({ waitForStart: async () => 'never-started' });
+  await runGatekeeper(input({ run_in_background: true }), never.deps);
+  const waited = fakeDeps();
+  await runGatekeeper(input(), waited.deps);
+  assert.deepEqual([...never.guards, ...waited.guards], []);
+});
+
+test('a waiting helper that passes the wait limit gets a guard: its answer now comes by message', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'timeout' }) });
+  await runGatekeeper(input(), f.deps);
+  assert.equal(f.guards.length, 1);
+});
+
+test('the guard failing to start does not change the outcome', async () => {
+  const f = fakeDeps({ startGuard: () => { throw new Error('spawn EACCES'); } });
+  assert.match(reasonOf(await runGatekeeper(input({ run_in_background: true }), f.deps)), /will arrive as a message/);
+});
+
+test('a child is recorded only once its tab has started', async () => {
+  const env = { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'outer-1' };
+  const outer = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1');
+  const neverStarted = fakeDeps({ env, waitForStart: async () => 'never-started' });
+  await runGatekeeper(input({ run_in_background: true }), neverStarted.deps);
+  assert.equal([...neverStarted.written.keys()].some((path) => path.startsWith(outer.children)), false);
+  const failed = fakeDeps({ env, openTab: async () => { throw new Error('spawn wt.exe ENOENT'); } });
+  await runGatekeeper(input({ run_in_background: true }), failed.deps);
+  assert.equal([...failed.written.keys()].some((path) => path.startsWith(outer.children)), false);
+});
+
+test('a waiting helper started by a helper that passes the wait limit becomes its child (its answer comes by message)', async () => {
+  const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'outer-1' }, waitFor: async () => ({ kind: 'timeout' }) });
+  await runGatekeeper(input(), f.deps);
+  assert.ok(f.written.has(join(helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1').children, 'check-login-3f2a')));
+});
+
+test('an answer saved just as the wait limit passes is returned, and marked delivered so it is not sent again', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'timeout' }), readFile: (path) => (path === files.answer ? 'Just made it.' : null) });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.ok(reasonOf(output).endsWith('Just made it.'));
+  assert.ok(f.written.has(files.deliver));
+  assert.ok(f.written.has(files.delivered));
+});
+
 test('a waiting helper started by a helper is not recorded as a child', async () => {
   const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'outer-1' } });
   await runGatekeeper(input(), f.deps);
   const outer = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1');
   assert.equal([...f.written.keys()].some((path) => path.startsWith(outer.children)), false);
+});
+
+test('a helper id whose folder already exists is not reused: a new one is picked', async () => {
+  const tails = ['3f2a', '3f2a', '9c1d'];
+  const taken = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'check-login-3f2a').dir;
+  const f = fakeDeps({ random: () => tails.shift() ?? 'zzzz', fileExists: (path) => path === taken });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.match(reasonOf(output), /check-login-9c1d/);
+  assert.ok(f.written.has(helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'check-login-9c1d').task));
+  assert.equal([...f.written.keys()].some((path) => path.startsWith(taken)), false);
+});
+
+test('no free helper id after 8 tries: hidden helper runs, with a warning', async () => {
+  const f = fakeDeps({ fileExists: (path) => path.includes('check-login-') });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.match((output as { systemMessage: string }).systemMessage, /could not open a tab .*unused helper name/);
+  assert.equal(f.opened.length, 0);
 });

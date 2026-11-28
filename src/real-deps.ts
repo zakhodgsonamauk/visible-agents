@@ -1,12 +1,14 @@
-import { spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dataDir, helperFiles, logPath, type Env, type HelperFiles } from './paths.ts';
 import { findSessionName, readSessionFiles, sessionsDir } from './sessions.ts';
-import type { Command } from './tab.ts';
+import type { GuardStart } from './gatekeeper.ts';
+import { notifierScript, notifyPlan, notifySettings } from './guard.ts';
+import { encodeCommand, isCallerClaudeVar, PWSH_ARGS, type Command } from './tab.ts';
 import { ensureTerminalProfile } from './terminal-profile.ts';
-import { waitForHelper, type WaitLimits, type WaitOutcome } from './wait.ts';
+import { waitForHelper, waitForStart, type StartOutcome, type WaitDeps, type WaitLimits, type WaitOutcome } from './wait.ts';
 
 export function writeFileMkdir(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -29,12 +31,31 @@ export function readOrNull(path: string): string | null {
   }
 }
 
-export function readPid(path: string): number | null {
-  const text = readOrNull(path);
-  const pid = text === null ? Number.NaN : Number.parseInt(text.trim(), 10);
-  return Number.isInteger(pid) && pid > 0 ? pid : null;
+/** A recorded process: its pid and, when known, its start time (Windows file time, kept as text: too big for a number). */
+export interface PidRecord {
+  pid: number;
+  startTime: string | null;
 }
 
+/** Reads "PID" or "PID STARTTIME". */
+export function parsePidRecord(text: string | null): PidRecord | null {
+  if (text === null) return null;
+  const [first, second] = text.trim().split(/\s+/);
+  if (first === undefined || !/^\d+$/.test(first)) return null;
+  const pid = Number.parseInt(first, 10);
+  if (pid <= 0) return null;
+  return { pid, startTime: second !== undefined && /^\d+$/.test(second) ? second : null };
+}
+
+export function readPidRecord(path: string): PidRecord | null {
+  return parsePidRecord(readOrNull(path));
+}
+
+export function readPid(path: string): number | null {
+  return readPidRecord(path)?.pid ?? null;
+}
+
+/** Cheap check that some process has this pid. Windows reuses pids, so it can be a different process. */
 export function isAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
@@ -44,11 +65,39 @@ export function isAlive(pid: number): boolean {
   }
 }
 
+/** Start time of a running process as a Windows file time, or null when there is none. Costs a PowerShell run (about 1 s). */
+export function processStartTime(pid: number): string | null {
+  try {
+    const out = execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${pid} -ErrorAction Stop).StartTime.ToFileTimeUtc()`], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 15_000,
+    });
+    const time = out.trim();
+    return /^\d+$/.test(time) ? time : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface ProcessCheck {
+  alive: (pid: number) => boolean;
+  startTimeOf: (pid: number) => string | null;
+}
+
+export const REAL_PROCESS_CHECK: ProcessCheck = { alive: isAlive, startTimeOf: processStartTime };
+
+/**
+ * True only while the recorded process is still running: the pid is alive and, when a start time was recorded,
+ * the live process started then. A pid reused by another program has a different start time (evaluation F5).
+ */
+export function isSameProcess(record: PidRecord, check: ProcessCheck = REAL_PROCESS_CHECK): boolean {
+  if (!check.alive(record.pid)) return false;
+  if (record.startTime === null) return true;
+  return check.startTimeOf(record.pid) === record.startTime;
+}
+
 /** The caller's Claude Code variables stop a new tab registering for messaging (multi-manager spike). */
 export function launchEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(env).filter(([key]) => !/^(CLAUDECODE$|CLAUDE_CODE_|CLAUDE_PID$)/.test(key) || key === 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS'),
-  );
+  return Object.fromEntries(Object.entries(env).filter(([key]) => !isCallerClaudeVar(key)));
 }
 
 /**
@@ -75,8 +124,9 @@ export function openTab(command: Command): Promise<void> {
   });
 }
 
-export function waitForFiles(files: HelperFiles, limits: WaitLimits): Promise<WaitOutcome> {
-  return waitForHelper({
+/** The 500 ms wait loops keep the cheap alive check; a recycled pid within one wait is not a real risk. */
+function waitDeps(files: HelperFiles): WaitDeps {
+  return {
     readAnswer: () => readOrNull(files.answer),
     hasExited: () => existsSync(files.exit),
     wrapperAlive: () => {
@@ -85,12 +135,28 @@ export function waitForFiles(files: HelperFiles, limits: WaitLimits): Promise<Wa
     },
     now: Date.now,
     sleep: async (ms) => { await delay(ms); },
-  }, limits);
+  };
 }
 
+export function waitForFiles(files: HelperFiles, limits: WaitLimits): Promise<WaitOutcome> {
+  return waitForHelper(waitDeps(files), limits);
+}
+
+export function waitForStartFiles(files: HelperFiles, limits: WaitLimits): Promise<StartOutcome> {
+  return waitForStart(waitDeps(files), limits);
+}
+
+export const LOG_ROTATE_BYTES = 1_048_576;
+
+/** Above 1 MB the log moves to gatekeeper.log.1 (replacing the older one) and a new one starts (evaluation N14). */
 export function appendLog(env: Env, entry: object): void {
   const path = logPath(env);
   mkdirSync(dirname(path), { recursive: true });
+  try {
+    if (statSync(path).size > LOG_ROTATE_BYTES) renameSync(path, `${path}.1`);
+  } catch {
+    // no log yet, or another process just rotated it
+  }
   appendFileSync(path, `${JSON.stringify({ at: new Date().toISOString(), ...entry })}\n`);
 }
 
@@ -127,14 +193,81 @@ export function lastWriteMs(path: string | undefined): number | null {
   }
 }
 
+/** The notifier is a fresh scripted session: none of the caller's Claude Code or visible-agents variables. */
+export function notifierEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(launchEnv(env)).filter(([key]) => !key.startsWith('VA_')));
+}
+
+/**
+ * True once the process in a "PID STARTTIME" file has ended. The cheap alive check runs every time; the start-time
+ * check (a PowerShell run) at most once per `fullEveryMs`, which is when a recycled pid is caught.
+ */
+export function wrapperGoneCheck(path: string, check: ProcessCheck = REAL_PROCESS_CHECK, now = Date.now, fullEveryMs = 60_000): () => boolean {
+  let lastFull = -Infinity;
+  return () => {
+    const record = readPidRecord(path);
+    if (record === null || !check.alive(record.pid)) return true;
+    if (now() - lastFull < fullEveryMs) return false;
+    lastFull = now();
+    return !isSameProcess(record, check);
+  };
+}
+
+export interface NotifierOptions {
+  helperDir: string;
+  /** The helper's working folder; the helper folder is used if it is gone. */
+  cwd: string;
+  permissionMode: string | undefined;
+  env: NodeJS.ProcessEnv;
+}
+
+/**
+ * Sends a message to a named session with a one-shot `claude -p --model haiku` run (checked by the coordinator:
+ * delivered in about 9 s). Rejects with the reason when the run fails.
+ */
+export function notifyWithClaude(options: NotifierOptions): (name: string, text: string) => Promise<boolean> {
+  return (name, text) => {
+    const plan = notifyPlan(name, text, options.helperDir);
+    if (plan.messageFile !== undefined) writeAtomic(plan.messageFile.path, plan.messageFile.content);
+    const settings = join(options.helperDir, 'notify-settings.json');
+    const promptFile = join(options.helperDir, 'notify-prompt.md');
+    writeAtomic(settings, notifySettings(options.helperDir));
+    writeAtomic(promptFile, plan.prompt);
+    const script = notifierScript(promptFile, settings, options.permissionMode);
+    const cwd = existsSync(options.cwd) ? options.cwd : options.helperDir;
+    return new Promise((resolve, reject) => {
+      execFile('pwsh', [...PWSH_ARGS, encodeCommand(script)], { cwd, env: notifierEnv(options.env), timeout: 180_000, windowsHide: true, encoding: 'utf8' }, (error, stdout, stderr) => {
+        if (error === null) resolve(true);
+        else reject(new Error(`${error.message.split('\n')[0]} ${`${stderr}${stdout}`.trim().slice(-300)}`.trim()));
+      });
+    });
+  };
+}
+
+/** Starts the guard for one message-answer helper, detached so it outlives the hook (evaluation F2). */
+export function startGuard(guard: GuardStart): void {
+  const script = join(import.meta.dirname, '..', 'scripts', 'guard.ts');
+  spawn(process.execPath, [script, guard.id, guard.parentSessionId, guard.cwd, guard.permissionMode ?? '-'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
+
 /** Starts the idle closer for one helper, detached so it outlives the hook (proving test T1.9). */
 export function startIdleWatcher(id: string): void {
   const script = join(import.meta.dirname, '..', 'scripts', 'idle-watcher.ts');
   spawn(process.execPath, [script, id], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
 
-/** A child counts while its tab is alive without an answer, or for its first minute before the tab records its pid. */
-export function waitingOnHelpers(env: Env, now = Date.now): (id: string) => boolean {
+/** True while the process recorded in a "PID STARTTIME" file is still running. */
+function recordedProcessRunning(path: string, check: ProcessCheck): boolean {
+  const record = readPidRecord(path);
+  return record !== null && isSameProcess(record, check);
+}
+
+/**
+ * A child counts as pending until its answer has been delivered or it was reported closed (evaluation F3): an
+ * answer.md alone is not enough, because the child sends its message in a later turn. A child whose tab is gone
+ * still counts while its guard runs, since the guard will report it; with no guard left, it no longer counts.
+ */
+export function waitingOnHelpers(env: Env, check: ProcessCheck = REAL_PROCESS_CHECK): (id: string) => boolean {
   return (id) => {
     let children: string[];
     try {
@@ -144,14 +277,8 @@ export function waitingOnHelpers(env: Env, now = Date.now): (id: string) => bool
     }
     return children.some((child) => {
       const files = helperFiles(env, child);
-      if (existsSync(files.answer) || existsSync(files.exit)) return false;
-      const pid = readPid(files.wrapperPid);
-      if (pid !== null) return isAlive(pid);
-      try {
-        return now() - statSync(files.dir).mtimeMs < 60_000;
-      } catch {
-        return false;
-      }
+      if (existsSync(files.delivered) || existsSync(files.closed)) return false;
+      return recordedProcessRunning(files.wrapperPid, check) || recordedProcessRunning(files.guardPid, check);
     });
   };
 }

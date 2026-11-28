@@ -42,11 +42,18 @@ export function claudeArgs(call: AgentCall, id: string, files: HelperFiles, plug
   return args;
 }
 
-/**
- * A tab that inherits the caller's Claude Code variables never registers for messaging (multi-manager spike).
- * VA_* go too: the helper's own settings file sets them again.
- */
-const STRIP_ENV = `Get-ChildItem env: | Where-Object { $_.Name -eq 'CLAUDECODE' -or $_.Name -eq 'CLAUDE_PID' -or ($_.Name -like 'CLAUDE_CODE_*' -and $_.Name -ne 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS') -or $_.Name -like 'VA_*' } | ForEach-Object { Remove-Item -LiteralPath "env:$($_.Name)" }`;
+/** The caller's own Claude Code and hook variables, which must not reach a new session (evaluation N8). */
+const CALLER_CLAUDE_VARS = ['CLAUDECODE', 'CLAUDE_PID', 'CLAUDE_PLUGIN_ROOT', 'CLAUDE_PLUGIN_DATA', 'CLAUDE_PROJECT_DIR', 'CLAUDE_ENV_FILE'];
+const KEPT_CLAUDE_CODE_VAR = 'CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS';
+
+/** A tab that inherits the caller's Claude Code variables never registers for messaging (multi-manager spike). */
+export function isCallerClaudeVar(name: string): boolean {
+  const upper = name.toUpperCase();
+  return CALLER_CLAUDE_VARS.includes(upper) || (upper.startsWith('CLAUDE_CODE_') && upper !== KEPT_CLAUDE_CODE_VAR);
+}
+
+/** The same rule as isCallerClaudeVar, in PowerShell. VA_* go too: the helper's own settings file sets them again. */
+const STRIP_ENV = `$vaStrip = @(${CALLER_CLAUDE_VARS.map(psQuote).join(', ')}); Get-ChildItem env: | Where-Object { $vaStrip -contains $_.Name -or ($_.Name -like 'CLAUDE_CODE_*' -and $_.Name -ne '${KEPT_CLAUDE_CODE_VAR}') -or $_.Name -like 'VA_*' } | ForEach-Object { Remove-Item -LiteralPath "env:$($_.Name)" }`;
 
 /** C# for the kill-on-close Job (copied from multi-manager src/launch/wrapper.ts, no process cap). Returns "" on success, else why not. */
 const JOB_TYPE = `
@@ -93,14 +100,17 @@ export function wrapperScript(id: string, cwd: string, files: HelperFiles, args:
     `$ErrorActionPreference = 'Continue'`,
     // The gatekeeper gave up on this tab (it started too late) and the hidden helper runs instead.
     `if (Test-Path -LiteralPath ${psQuote(files.cancelled)}) { exit 0 }`,
-    // Windows Terminal re-hosts the tab, so the gatekeeper never learns this pid: record it here.
-    `[IO.File]::WriteAllText(${psQuote(files.wrapperPid)}, "$PID")`,
+    // Windows Terminal re-hosts the tab, so the gatekeeper never learns this pid: record it here. The start time
+    // tells this process apart from a later one that reuses the pid (evaluation F5).
+    `[IO.File]::WriteAllText(${psQuote(files.wrapperPid)}, "$PID $((Get-Process -Id $PID).StartTime.ToFileTimeUtc())")`,
     jobSnippet(),
     STRIP_ENV,
     `Set-Location -LiteralPath ${psQuote(cwd)}`,
     `$vaPrompt = [IO.File]::ReadAllText(${psQuote(files.prompt)})`,
     `& claude ${args.map(psQuote).join(' ')} $vaPrompt`,
-    `$vaCode = if ($null -eq $LASTEXITCODE) { 0 } else { $LASTEXITCODE }`,
+    // A missing exit code counts as success only if claude ran successfully (evaluation N6).
+    `$vaOk = $?`,
+    `$vaCode = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($vaOk) { 0 } else { 1 }`,
     `[IO.File]::WriteAllText(${psQuote(files.exit)}, (ConvertTo-Json -Compress @{ code = $vaCode }))`,
     `exit $vaCode`,
     '',

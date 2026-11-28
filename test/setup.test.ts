@@ -39,6 +39,13 @@ test('a task up to the limit is passed as is', () => {
   assert.equal(promptText(task, 'C:\\h\\task.md'), task);
 });
 
+test('quotes and backslashes count twice, since the command line escapes them', () => {
+  const quoted = '"'.repeat(PROMPT_POINTER_LIMIT / 2 + 1);
+  assert.match(promptText(quoted, 'C:\\h\\task.md'), /task\.md/);
+  const half = '\\'.repeat(PROMPT_POINTER_LIMIT / 2 - 1);
+  assert.equal(promptText(half, 'C:\\h\\task.md'), half);
+});
+
 test('a longer task is passed as a pointer to the task file', () => {
   const text = promptText('x'.repeat(PROMPT_POINTER_LIMIT + 1), 'C:\\h\\task.md');
   assert.match(text, /C:\\h\\task\.md/);

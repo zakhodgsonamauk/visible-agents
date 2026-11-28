@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendLog, lastWriteMs, launchEnv, profileReady, pruneHelpers, readOrNull, readPid, sessionNameOf, waitingOnHelpers, writeAtomic, writeFileMkdir } from '../src/real-deps.ts';
+import {
+  appendLog, isSameProcess, lastWriteMs, launchEnv, notifierEnv, parsePidRecord, processStartTime, profileReady, pruneHelpers, readOrNull,
+  readPid, readPidRecord, sessionNameOf, waitingOnHelpers, wrapperGoneCheck, writeAtomic, writeFileMkdir,
+} from '../src/real-deps.ts';
 import { dataDir, helperFiles, logPath } from '../src/paths.ts';
 
 const tempDir = () => mkdtempSync(join(tmpdir(), 'va-'));
@@ -11,6 +14,16 @@ const tempDir = () => mkdtempSync(join(tmpdir(), 'va-'));
 test('launch environment drops the caller\'s Claude Code variables but keeps agent teams', () => {
   const env = launchEnv({ PATH: 'p', CLAUDECODE: '1', CLAUDE_PID: '9', CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' });
   assert.deepEqual(env, { PATH: 'p', CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: '1' });
+  const hookVars = launchEnv({ PATH: 'p', CLAUDE_PLUGIN_ROOT: 'r', CLAUDE_PLUGIN_DATA: 'd', CLAUDE_PROJECT_DIR: 'c', CLAUDE_ENV_FILE: 'e', CLAUDE_CONFIG_DIR: 'k' });
+  assert.deepEqual(hookVars, { PATH: 'p', CLAUDE_CONFIG_DIR: 'k' }, 'hook variables go too; the config folder stays');
+});
+
+test('the log is rotated once it passes 1 MB', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  writeFileMkdir(logPath(env), 'x'.repeat(1_048_577));
+  appendLog(env, { decision: 'after', why: 'rotate' });
+  assert.equal(readFileSync(`${logPath(env)}.1`, 'utf8').length, 1_048_577);
+  assert.equal(JSON.parse(readFileSync(logPath(env), 'utf8')).decision, 'after');
 });
 
 test('atomic write creates folders and the file', () => {
@@ -35,6 +48,64 @@ test('pid file reading rejects junk', () => {
   assert.equal(readPid(join(dir, 'good')), 1234);
   assert.equal(readPid(join(dir, 'bad')), null);
   assert.equal(readPid(join(dir, 'missing')), null);
+});
+
+test('pid file with a start time: the pid still reads, and the start time is kept as text', () => {
+  const dir = tempDir();
+  writeAtomic(join(dir, 'pid'), '51216 134403822711705305');
+  assert.equal(readPid(join(dir, 'pid')), 51216);
+  assert.deepEqual(readPidRecord(join(dir, 'pid')), { pid: 51216, startTime: '134403822711705305' });
+  writeAtomic(join(dir, 'old'), '1234\r\n');
+  assert.deepEqual(readPidRecord(join(dir, 'old')), { pid: 1234, startTime: null });
+  assert.equal(readPidRecord(join(dir, 'missing')), null);
+  assert.equal(parsePidRecord('x 5'), null);
+});
+
+test('same process: alive with the recorded start time; a recycled pid has another start time', () => {
+  const check = (alive: boolean, start: string | null) => {
+    const asked: number[] = [];
+    return { asked, check: { alive: () => alive, startTimeOf: (pid: number) => { asked.push(pid); return start; } } };
+  };
+  const dead = check(false, '1');
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, dead.check), false);
+  assert.deepEqual(dead.asked, [], 'a dead pid needs no PowerShell run');
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, '1').check), true);
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, '2').check), false, 'recycled pid');
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, null).check), false, 'gone between the two checks');
+  assert.equal(isSameProcess({ pid: 7, startTime: null }, check(true, '2').check), true, 'old pid file without a start time');
+});
+
+test('process start time of this process matches what PowerShell reports for it twice, and a missing pid has none', { skip: process.platform !== 'win32' }, () => {
+  const mine = processStartTime(process.pid);
+  assert.match(mine ?? '', /^\d+$/);
+  assert.equal(processStartTime(process.pid), mine);
+  assert.equal(processStartTime(999_999_999), null);
+});
+
+test('notifier environment drops Claude Code and visible-agents variables', () => {
+  assert.deepEqual(notifierEnv({ PATH: 'p', LOCALAPPDATA: 'l', CLAUDECODE: '1', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'h', VA_ROOT: 'r' }), { PATH: 'p', LOCALAPPDATA: 'l' });
+});
+
+test('wrapper-gone check: cheap check every time, start-time check at most once a minute', () => {
+  const dir = tempDir();
+  const path = join(dir, 'wrapper.pid');
+  let t = 0;
+  let alive = true;
+  let start = '1';
+  let fullChecks = 0;
+  const gone = wrapperGoneCheck(path, { alive: () => alive, startTimeOf: () => { fullChecks++; return start; } }, () => t);
+  assert.equal(gone(), true, 'no pid file');
+  writeAtomic(path, '100 1');
+  assert.equal(gone(), false);
+  assert.equal(fullChecks, 1);
+  t = 30_000;
+  start = '2';
+  assert.equal(gone(), false, 'within the minute: only the cheap check');
+  assert.equal(fullChecks, 1);
+  t = 61_000;
+  assert.equal(gone(), true, 'recycled pid caught by the next start-time check');
+  alive = false;
+  assert.equal(gone(), true);
 });
 
 test('log lines are appended as JSON with a time', () => {
@@ -100,22 +171,26 @@ test('a helper is waiting on its own helpers only while one is alive and has not
     const c = helperFiles(env, id);
     for (const [key, content] of Object.entries(files)) writeFileMkdir((c as unknown as Record<string, string>)[key], content);
   };
-  const waiting = waitingOnHelpers(env);
+  // Pids 100-199 are "alive" and started at time "1"; anything else is dead.
+  const check = { alive: (pid: number) => pid >= 100 && pid < 200, startTimeOf: () => '1' };
+  const waiting = waitingOnHelpers(env, check);
   assert.equal(waiting('outer'), false, 'no children folder');
-  child('answered', { answer: 'done', wrapperPid: String(process.pid) });
-  child('dead', { wrapperPid: '999999' });
-  assert.equal(waiting('outer'), false, 'answered and dead children do not count');
-  child('alive', { wrapperPid: String(process.pid) });
-  assert.equal(waiting('outer'), true, 'a live child without an answer counts');
+  child('delivered', { answer: 'done', delivered: '', wrapperPid: '100 1' });
+  child('closed', { closed: '', wrapperPid: '999 1' });
+  child('dead-unwatched', { wrapperPid: '999 1' });
+  child('recycled-unwatched', { wrapperPid: '101 2' });
+  assert.equal(waiting('outer'), false, 'delivered and closed children, and gone ones nothing is watching, do not count');
+  child('answered-not-yet-sent', { answer: 'done', wrapperPid: '102 1' });
+  assert.equal(waiting('outer'), true, 'an answer is not delivered until its delivery turn has ended (evaluation F3)');
 });
 
-test('a child whose tab has not recorded its pid counts only for its first minute', () => {
+test('a gone child still counts while its guard is running: the guard will report it', () => {
   const env = { LOCALAPPDATA: tempDir() };
-  const outer = helperFiles(env, 'outer');
-  writeFileMkdir(join(outer.children, 'starting'), '');
-  writeFileMkdir(helperFiles(env, 'starting').settings, '{}');
-  assert.equal(waitingOnHelpers(env)('outer'), true);
-  const old = (Date.now() - 120_000) / 1000;
-  utimesSync(helperFiles(env, 'starting').dir, old, old);
-  assert.equal(waitingOnHelpers(env)('outer'), false);
+  const check = { alive: (pid: number) => pid === 500, startTimeOf: () => '1' };
+  writeFileMkdir(join(helperFiles(env, 'outer').children, 'dead'), '');
+  writeFileMkdir(helperFiles(env, 'dead').wrapperPid, '999 1');
+  writeFileMkdir(helperFiles(env, 'dead').guardPid, '500 1');
+  assert.equal(waitingOnHelpers(env, check)('outer'), true);
+  writeFileMkdir(helperFiles(env, 'dead').guardPid, '500 2');
+  assert.equal(waitingOnHelpers(env, check)('outer'), false, 'a recycled guard pid is not a guard');
 });

@@ -22,6 +22,18 @@ export interface WaitLimits {
 /** limitMs assumes the 3700 s hook time limit holds (time-limit proving run pending; plan review fix 3). */
 export const DEFAULT_LIMITS: WaitLimits = { limitMs: 60 * 60_000, startGraceMs: 30_000, pollMs: 500 };
 
+export type StartOutcome = 'started' | 'never-started';
+
+/** Waits only until the tab shows it started (it recorded its pid, or claude already exited); the background path. */
+export async function waitForStart(deps: Pick<WaitDeps, 'hasExited' | 'wrapperAlive' | 'now' | 'sleep'>, limits: WaitLimits = DEFAULT_LIMITS): Promise<StartOutcome> {
+  const start = deps.now();
+  for (;;) {
+    if (deps.wrapperAlive() !== null || deps.hasExited()) return 'started';
+    if (deps.now() - start >= limits.startGraceMs) return 'never-started';
+    await deps.sleep(limits.pollMs);
+  }
+}
+
 export async function waitForHelper(deps: WaitDeps, limits: WaitLimits = DEFAULT_LIMITS): Promise<WaitOutcome> {
   const start = deps.now();
   for (;;) {
