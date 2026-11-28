@@ -2550,3 +2550,49 @@ The code is sound. Five small plan edits are needed before execution. None of th
 - **Windows specifics.** Quoting matches multi-manager: `psQuote` with curly quotes, `;` escaped for `wt`,
   `-EncodedCommand`, no `windowsHide` on `wt.exe`, `CLAUDE_*` variables stripped. The new risks are the
   command-line length (N6), creating the first window in a burst (N7) and when fragments load (N8).
+
+## Plan Re-evaluation (Revision 2)
+
+**Evaluator**: loop-plan-evaluator, round 2. **Date**: 2026-11-28. Board not run (the user asked for none).
+Scope: round-1 blocking fixes, the Revision 2 snippets, and any new blocking problem. Plan text only.
+
+### Verdict: PASS (one condition carried forward)
+
+**Round-1 blocking fixes**
+1. Helper hooks: resolved. `helperSettings` emits Stop and UserPromptSubmit with absolute `scriptsDir` paths,
+   `hooks.json` holds only PreToolUse, and `--plugin-dir` is passed when the plugin is not under `<claudeDir>/plugins`.
+   T1.8 data: Stop hooks from a `--settings` file fired in tabs (log-s6*, log-s8*).
+2. Resolved by T1.2 (5 x 20.0 s, started within 1.7 s; the settings `env` reached the hooks).
+3. **Not settled yet; the plan's rule is accepted as a condition.** The t650/t1900 runs are still going
+   (`out-t*.txt` empty, no `log-t*.jsonl`). Condition: record the result in `spike/results.md` before T3.1 is closed.
+   If capped, change `DEFAULT_LIMITS.limitMs` in `src/wait.ts` (T2.7) to the cap minus 2 minutes, and adjust the
+   `60 minutes` test in the gatekeeper test.
+4. Resolved by T1.3 (30 378-character reason arrived intact).
+5. Resolved. The DAG is now serial from T3.1 to T4.2, and the T1.x edges no longer matter.
+
+**Snippet consistency (traced):** gatekeeper deps match `real-deps` exports and `gatekeeper-hook.ts`; catcher
+matches catcher-hook; idle matches idle-watcher (`lastWriteMs(activity?.transcript)`); setup matches the
+hooks-config test; tab, wrapper and transcript are correct (the new loop passes both the old and the new
+fixture). Everything erases cleanly under Node 25 type stripping: no enums, namespaces or parameter properties.
+
+### Non-blocking notes (fix while building)
+- N1. `test/gatekeeper.test.ts` `fakeDeps` must default `sessionName: () => 'parent-name'`. Otherwise the
+  existing background test becomes a waiting call and fails. Also add `fileExists: () => true`, `scriptsDir`,
+  `profileReady: () => true` and `prune: () => {}`.
+- N2. In `runGatekeeper`, change `const call` to `let call` (step 2 reassigns it). Write `let outcome: WaitOutcome;` rather than a bare `let outcome;`.
+- N3. `parseActivity` must add `transcript` only when it is a string, using a spread. A `transcript: undefined` key fails the strict `deepEqual` tests.
+- N4. `src/real-deps.ts` needs new imports: `readdirSync`, `statSync`, `rmSync`, `dataDir`, and
+  `findSessionName`/`readSessionFiles`/`sessionsDir` from `./sessions.ts`. Merge the second `node:path` import
+  in `paths.ts` into the first.
+- N5. `profileReady` should catch errors and return false. As written, a failed fragment write throws inside `launch()`, so the helper runs hidden instead.
+- N6. Give `timeoutReason` the default `messageable = true`, or update the 2-argument calls in `test/reasons.test.ts`.
+- N7. Job snippet: rename `MmKillOnCloseJob` in all three places (`-as [type]`, `::Enable`, and the class), and `$mmWhy` to `$vaWhy`.
+- N8. Terminal profile: `suppressApplicationTitle: true` hides the status symbol that Revision 2 relies on (T1.7).
+  Set it to `false`. The title stays `<symbol> <helper id>`, because `-n id` sets the session name, so spec item 3 still holds.
+- N9. Pointer prompt (over 25 000 chars): `task.md` sits outside the helper's working folder, so Read may ask for approval.
+  Add `permissions.additionalDirectories: [files.dir]` to the helper settings.
+- N10. DAG wording: T2.4 also depends on T2.1 (it imports `util.ts`), and T3.3 depends on T0.2 (`hooks/hooks.json`).
+  The `paths.ts` additions (`claudeDir`, `isInsideFolder`, `task`, `cancelled`) belong to T2.1, because T2.10 imports them.
+- N11. `findSessionName` returns the first match. A stale `<pid>.json` with the same `sessionId` (after a crash or
+  resume) could give an old name. Prefer the file whose `pid` is alive, or the newest by modified time.
+- N12. Per the caller's rules, `metadata.json` and the message bus were not updated. The orchestrator should advance them.

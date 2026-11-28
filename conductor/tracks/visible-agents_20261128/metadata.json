@@ -3,16 +3,26 @@
   "track_id": "visible-agents_20261128",
   "name": "Visible agents",
   "type": "feature",
-  "status": "new",
+  "status": "in_progress",
   "superpower_enhanced": true,
   "created_at": "2026-11-28",
   "design": "conductor/designs/2026-11-28-visible-agents-design.md",
   "loop_state": {
-    "current_step": "EVALUATE_PLAN",
-    "step_status": "NOT_STARTED",
+    "current_step": "EXECUTE",
+    "step_status": "IN_PROGRESS",
     "fix_cycle_count": 0,
     "checkpoints": {
-      "PLAN": { "status": "PASSED", "at": "2026-11-28" }
+      "PLAN": {
+        "status": "PASSED",
+        "at": "2026-11-28",
+        "revision": 2
+      },
+      "EVALUATE_PLAN": {
+        "status": "PASSED",
+        "at": "2026-11-28",
+        "rounds": 2,
+        "condition": "record hook time-limit result before closing T3.1"
+      }
     }
   }
 }
