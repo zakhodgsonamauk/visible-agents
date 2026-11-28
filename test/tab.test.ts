@@ -101,6 +101,12 @@ test('tab script: a missing exit code counts as success only if claude ran succe
   assert.ok(script.includes('$vaCode = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($vaOk) { 0 } else { 1 }'));
 });
 
+test('tab script always exits successfully (real code goes to exit.json) so any Terminal profile closes the tab', () => {
+  const script = wrapperScript('x', 'C:\\proj', files, ['-n', 'x']);
+  assert.ok(script.trimEnd().endsWith('exit 0'));
+  assert.equal(script.includes('exit $vaCode'), false);
+});
+
 test('tab script records its process start time next to its pid, so a recycled pid is told apart', () => {
   const script = wrapperScript('x', 'C:\\proj', files, ['-n', 'x']);
   assert.ok(script.includes(`[IO.File]::WriteAllText(${psQuote(files.wrapperPid)}, "$PID $((Get-Process -Id $PID).StartTime.ToFileTimeUtc())")`));

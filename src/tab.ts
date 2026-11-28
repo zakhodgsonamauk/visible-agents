@@ -112,7 +112,9 @@ export function wrapperScript(id: string, cwd: string, files: HelperFiles, args:
     `$vaOk = $?`,
     `$vaCode = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($vaOk) { 0 } else { 1 }`,
     `[IO.File]::WriteAllText(${psQuote(files.exit)}, (ConvertTo-Json -Compress @{ code = $vaCode }))`,
-    `exit $vaCode`,
+    // Always 0: the real code is in exit.json, and Terminal's default profile keeps a tab open after a non-zero exit
+    // (it only learns the Visible Agents profile when it restarts).
+    `exit 0`,
     '',
   ].join('\n');
 }
