@@ -111,3 +111,27 @@ Result so far (reported by the coordinator): the 650 s hook ran its full 650 s, 
 10 minutes is honoured. The 1 900 s (31-minute) run was still going when Phase 3 started; no cap seen yet.
 **Decision: keep `DEFAULT_LIMITS.limitMs` at 60 minutes.** If the 1 900 s run turns out to be cut short, set it
 to the cap minus 2 minutes (and the `60 minutes` gatekeeper test with it).
+
+### Time limit result
+
+- 650 s hook with `timeout: 3700`: ran the full 650.01 s and the session carried on normally (answer "4").
+- 1 900 s hook with `timeout: 3700`: ran the full 1 900.01 s (22:36:03 → 23:07:43); the session then carried on
+  and started a second helper (which the test hook again held), so it was stopped by hand.
+
+**Decision: hook time limits above 10 minutes are honoured up to at least 31 minutes; keep the 60-minute wait.**
+(In practice waiting only happens for calls that send `run_in_background: false`, or when the starting session has
+no session file; interactive helpers are background.)
+
+## End-to-end tests with the built plugin (2026-11-28, `claude --plugin-dir C:\dev\visible-agents` in a tab)
+
+| Test | Result |
+|---|---|
+| Waiting helper (scripted-style call with `run_in_background: false`) | PASS: tab opened, answer returned inside the denial, no retry. |
+| Interactive helper | Interactive sessions send **no** `run_in_background` field (every interactive helper is background). Fixed: missing flag = background (commit f32dba6). |
+| Background helper | PASS: "started" returned at once; the helper's answer arrived by cross-session message ~8 s later and woke the starting session. |
+| Idle close | PASS: the first helper tab closed itself ~10 min after its answer (22:55:57 → gone by 23:06:12). |
+| 5 helpers at once + 1 nested | All 6 tabs opened in **one** window; 4 simple answers arrived. The nested one captured an interim "waiting" reply as its answer → fixed with children markers (commit d7f5161). |
+| Nested helper after the fix | PASS: the outer helper's real answer (42) reached the top after its own helper answered. |
+| Full `/orchestrator-supaconductor:go` workflow | PASS: 6 helpers (implement loop → plan evaluator → plan reviser → plan re-evaluator → executor → execution evaluator), nested two deep, all visible tabs; answers flowed back; `wf/add.js` + passing test produced in ~5 min. |
+| New, untrusted folder | A tab started in a folder Claude Code has never trusted stops at the "trust this folder" question. Real helpers open in the starting session's (already trusted) folder, so this only affected the test. |
+| Notifier for dead helpers | `claude -p --model haiku --settings {allow SendMessage}` delivered a message to a named session in ~9 s → basis of the review fix F2. |
