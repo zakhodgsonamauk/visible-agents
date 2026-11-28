@@ -2,10 +2,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { logPath } from '../src/paths.ts';
+import { helperFiles, logPath } from '../src/paths.ts';
 
 const scripts = join(import.meta.dirname, '..', 'scripts');
 
@@ -39,4 +39,32 @@ test('gatekeeper hook: an Agent call with no screen prints nothing, exits 0 and 
   assert.equal(result.stdout, '');
   const entry = JSON.parse(readFileSync(logPath(env), 'utf8').trim().split('\n').at(-1) ?? '');
   assert.equal(entry.decision, 'step-aside');
+});
+
+const stopInput = JSON.stringify({ session_id: 's-1', hook_event_name: 'Stop', stop_hook_active: false, last_assistant_message: 'Done.' });
+
+test('catcher hook: outside a helper (no VA_HELPER_ID) prints nothing and exits 0', () => {
+  const result = run('catcher-hook.ts', stopInput, quietEnv());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+});
+
+test('catcher hook: a screenless run inside a helper prints nothing, exits 0 and writes no answer', () => {
+  const env = { ...quietEnv(), VA_HELPER_ID: 'h-1' };
+  const result = run('catcher-hook.ts', stopInput, env);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.equal(existsSync(helperFiles(env, 'h-1').answer), false);
+});
+
+test('activity hook: outside a helper prints nothing and exits 0', () => {
+  const result = run('activity-hook.ts', JSON.stringify({ session_id: 's-1', hook_event_name: 'UserPromptSubmit', prompt: 'hi' }), quietEnv());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+});
+
+test('idle watcher: no helper id given exits 0 at once', () => {
+  const result = run('idle-watcher.ts', '', quietEnv());
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
 });
