@@ -12,6 +12,430 @@
 
 ---
 
+## REVISION 2 (2026-11-28) — read this first; it overrides the task text below wherever they differ
+
+Made after the proving tests (`spike/results.md`) and the Plan Evaluation Report at the end of this file.
+Phase 1 is done except the Agent SDK part of T1.5 and the time-limit result (both parked or pending).
+
+### What the proving tests settled
+
+| Assumption | Result | Code consequence |
+|---|---|---|
+| Gatekeepers side by side (T1.2) | Yes | Skip Phase 6 (T6.1). |
+| Denial carrying the answer accepted (T1.3) | Yes, incl. 30 000-char answers | `src/reasons.ts` as planned. |
+| Fields (T1.4) | `run_in_background`, top-level `permission_mode`, Stop has `last_assistant_message` | `src/hook-input.ts` as planned. |
+| Screen (T1.5) | interactive: `ENTRYPOINT=cli`, `SESSION_ATTENDED=1`; `-p`: `sdk-cli`, `0` | `checkScreen` also requires `CLAUDE_CODE_SESSION_ATTENDED !== '0'`. |
+| Messaging (T1.6) | Works in default mode without approval; unnamed sessions get a derived name the helper cannot guess | New `src/sessions.ts`: look the parent's current name up in `~/.claude/sessions/<pid>.json` by `sessionId`. No session file → treat a background request as waiting. |
+| NEEDS YOU (T1.7) | Claude Code owns the tab title | Skip Phase 5 (T5.1). Keep `bellStyle`. |
+| Flags (T1.8) | Plugin agent types work with `--agent`; built-ins do not; fork works only with a conversation record; 20 000-char prompt via file intact | `BUILT_IN_TYPES = general-purpose, claude, Explore, Plan`; fork only if `transcript_path` exists; prompts over 25 000 chars use a pointer to `task.md`. |
+| Detached watcher (T1.9) | Survives | Keep `startIdleWatcher`. |
+
+### Plan review fixes adopted
+
+1. **Helper hooks live in each helper's settings file**, not in `hooks/hooks.json` (review fix 1). `hooks/hooks.json`
+   holds only the `PreToolUse` gatekeeper. `helperSettings()` writes `Stop` → `catcher-hook.ts` and
+   `UserPromptSubmit` → `activity-hook.ts` with absolute paths. When the plugin is loaded with `--plugin-dir`
+   (not from `~/.claude/plugins`), helpers get the same `--plugin-dir` so nested helpers work in development.
+2. Review fix 2: satisfied by T1.2 data (each hook slept the full 20 s; env reached the hook).
+3. Review fix 3: time-limit runs with `timeout: 3700` in progress (`settings-t650.json`, `settings-t1900.json`). If
+   Claude Code caps hook time below 3700 s, set `DEFAULT_LIMITS.limitMs` to the cap minus 2 minutes.
+4. Review fix 4: satisfied by T1.3 (30 378-char reason intact).
+5. Review fix 5: DAG corrected below.
+6. Non-blocking adopted: N1 (transcript last-write time counts as activity), N2 (`cancelled` marker), N3 (nothing
+   after the tab opens may fall through to the hidden helper; logging is wrapped), N4 (hook-script crash writes a
+   `systemMessage`), N5 (empty answer placeholder), N6 (25 000-char pointer fallback), N8 (use `--profile` only if
+   the profile already existed), N12 (no project Stop hook until the user approves installing tools), N14 (strip
+   `VA_*`; kill-on-close Job copied from multi-manager), N15 (prune helper folders older than 7 days), N16
+   (transcript fallback joins trailing assistant blocks), N18 (one-line install), N19 (grace period in message),
+   N20 (document model default). Not adopted: N7 (checked by hand in T8.1), N9 (no team test), N21.
+
+### Needs the user's OK (parked; do not do these unattended)
+
+- `npm install` of the dev tools (T0.1 Step 7) and the project Stop hook (T0.1 Step 6).
+- T1.5 Agent SDK check (edits `~/.claude/settings.json`).
+- T7.2 GitHub repo and visibility; T7.3 marketplace listing.
+
+Until `npm install` is approved: run tests with `node --test "test/**/*.test.ts"` (no packages needed) and type
+check with the TypeScript copy in multi-manager:
+`node C:/dev/multi-manager/node_modules/typescript/bin/tsc --noEmit -p tsconfig.json --typeRoots C:/dev/multi-manager/node_modules/@types`
+(if that cannot resolve `node` types, record it and rely on tests). ESLint waits for the install.
+`claude plugin validate .` needs no packages.
+
+### Revised DAG
+
+```
+T0.1 (minus Steps 6-7) ─ T0.2
+T0.1 ─ T2.1 ─ T2.2, T2.3, T2.6, T2.7, T2.8, T2.9, T2.10 (side by side) ; T2.4 ─ T2.5
+all T2.* ─ T3.1 ─ T3.2 ─ T3.3 ─ T4.1 ─ T4.2 ─ T7.1 ─ T8.1 (needs the user at the keyboard)
+```
+
+### Revised code (replaces the matching blocks in the tasks below; tests change to match)
+
+**`src/paths.ts`** — add to `HelperFiles` and `helperFiles()`:
+`task: join(dir, 'task.md')` (the full task), `cancelled: join(dir, 'cancelled')`; and add:
+
+```ts
+import { relative, isAbsolute } from 'node:path';
+
+/** True if `path` is `folder` or inside it. */
+export function isInsideFolder(path: string, folder: string): boolean {
+  const rel = relative(folder, path);
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+}
+
+export function claudeDir(env: Env): string {
+  return env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
+}
+```
+
+Tests: `isInsideFolder('C:\\a\\b', 'C:\\a')` true, `('C:\\ab', 'C:\\a')` false, `('D:\\a', 'C:\\a')` false.
+
+**`src/screen.ts`** — after the entry-point check add:
+
+```ts
+  if (env.CLAUDE_CODE_SESSION_ATTENDED === '0') return { screen: false, why: 'session is not attended' };
+```
+
+Test: `{ CLAUDE_CODE_ENTRYPOINT: 'cli', CLAUDE_CODE_SESSION_ATTENDED: '0' }` → no screen.
+
+**New task T2.10 — `src/sessions.ts`**
+
+```ts
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { claudeDir, type Env } from './paths.ts';
+import { isRecord, str } from './util.ts';
+
+export function sessionsDir(env: Env): string {
+  return join(claudeDir(env), 'sessions');
+}
+
+/** Current messaging name of a running session, from Claude Code's own <pid>.json session files (proving test T1.6). */
+export function findSessionName(contents: string[], sessionId: string): string | null {
+  for (const content of contents) {
+    try {
+      const data: unknown = JSON.parse(content);
+      if (isRecord(data) && data.sessionId === sessionId) return str(data.name) ?? null;
+    } catch {
+      // a file caught mid-write; skip it
+    }
+  }
+  return null;
+}
+
+export function readSessionFiles(dir: string): string[] {
+  let names: string[];
+  try {
+    names = readdirSync(dir).filter((name) => name.endsWith('.json'));
+  } catch {
+    return [];
+  }
+  return names.flatMap((name) => {
+    try {
+      return [readFileSync(join(dir, name), 'utf8')];
+    } catch {
+      return [];
+    }
+  });
+}
+```
+
+Tests: finds the name for a matching `sessionId`; null when absent; skips junk JSON; null when `name` missing;
+`readSessionFiles` on a temp folder with two `.json` files and one `.key` file returns two contents; on a missing
+folder returns `[]`.
+
+**`src/setup.ts`** — replace `HelperIdentity`/`helperSettings`, add `promptText`:
+
+```ts
+import { join } from 'node:path';
+
+export interface HelperSetup {
+  id: string;
+  /** Session id of the top-level session; picks the Terminal window for nested helpers. */
+  root: string;
+  /** Session id of the session that started this helper; where a message answer goes. */
+  parentSessionId: string;
+  /** Absolute folder of this plugin's scripts. */
+  scriptsDir: string;
+}
+
+export function helperSettings(s: HelperSetup): string {
+  const hook = (script: string, timeout: number) => [
+    { hooks: [{ type: 'command', command: 'node', args: [join(s.scriptsDir, script)], timeout }] },
+  ];
+  const settings = {
+    env: { VA_HELPER_ID: s.id, VA_ROOT: s.root, VA_PARENT_SESSION: s.parentSessionId },
+    // Lets a helper deliver a message answer without stopping to ask (proving test T1.6).
+    permissions: { allow: ['SendMessage', 'ListAgents'] },
+    // Only helpers run these, so they live here and not in hooks/hooks.json (plan review fix 1).
+    hooks: { Stop: hook('catcher-hook.ts', 15), UserPromptSubmit: hook('activity-hook.ts', 5) },
+  };
+  return `${JSON.stringify(settings, null, 2)}\n`;
+}
+
+/** Windows caps a command line at 32 767 characters, so very long tasks are passed as a pointer to task.md. */
+export const PROMPT_POINTER_LIMIT = 25_000;
+
+export function promptText(task: string, taskFile: string): string {
+  if (task.length <= PROMPT_POINTER_LIMIT) return task;
+  return `Your task is long, so it is in a file. Read ${taskFile} in full first, then do exactly what it says.`;
+}
+```
+
+Tests: settings env and allow-list as before; `hooks.Stop[0].hooks[0].args[0]` ends with `catcher-hook.ts` and
+starts with `scriptsDir`; `promptText` returns the task at 25 000 chars and a pointer naming the file at 25 001.
+
+**`src/tab.ts`** — changes:
+
+```ts
+const BUILT_IN_TYPES = new Set(['general-purpose', 'claude', 'Explore', 'Plan']);
+
+export function claudeArgs(call: AgentCall, id: string, files: HelperFiles, pluginDir?: string): string[] {
+  const args = ['-n', id];
+  if (call.subagentType === 'fork') args.push('--resume', call.sessionId, '--fork-session');
+  else if (call.subagentType !== undefined && !BUILT_IN_TYPES.has(call.subagentType)) args.push('--agent', call.subagentType);
+  if (call.model !== undefined) args.push('--model', call.model);
+  if (call.permissionMode !== undefined) args.push('--permission-mode', call.permissionMode);
+  if (pluginDir !== undefined) args.push('--plugin-dir', pluginDir);
+  args.push('--settings', files.settings, '--append-system-prompt-file', files.rule);
+  return args;
+}
+```
+
+`STRIP_ENV` also removes `VA_*` (`-or $_.Name -like 'VA_*'`). `wrapperScript` order: marker comment;
+`$ErrorActionPreference`; `if (Test-Path -LiteralPath <cancelled>) { exit 0 }`; write pid; kill-on-close Job
+snippet (copy `JOB_TYPE` and `jobSnippet()` from `C:\dev\multi-manager\src\launch\wrapper.ts`, rename the C# class
+to `VaKillOnCloseJob`, no process cap, warning text `visible-agents: ...`); `STRIP_ENV`; `Set-Location`; read
+prompt; run claude; record exit. `tabCommand(wtPath, window, title, cwd, script, useProfile: boolean)` adds
+`'--profile', WT_PROFILE` only when `useProfile`. Tests: `Explore` gives no `--agent`; plugin type
+`orchestrator-supaconductor:loop-executor` gives `--agent`; `pluginDir` adds `--plugin-dir`; script has the
+cancelled check before the pid write and contains `VaKillOnCloseJob` and `VA_*`; `useProfile: false` omits
+`--profile`.
+
+**`src/reasons.ts`** — `timeoutReason(id, minutes, messageable: boolean)`: when not messageable, end with
+"Its answer will stay in that tab; message the session named "<id>" to get it." instead of "will arrive as a
+message". `fallbackWarning` unchanged.
+
+**`src/transcript.ts`** — replace the loop (N16: Claude Code writes one line per content block):
+
+```ts
+export function lastAssistantTextFrom(jsonl: string): string | null {
+  const lines = jsonl.split('\n').filter((line) => line.trim() !== '');
+  const texts: string[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    let entry: unknown;
+    try {
+      entry = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (!isRecord(entry)) continue;
+    if (entry.type === 'assistant' && isRecord(entry.message) && Array.isArray(entry.message.content)) {
+      const blockTexts = entry.message.content.flatMap((block) =>
+        isRecord(block) && block.type === 'text' && typeof block.text === 'string' ? [block.text] : []);
+      texts.unshift(...blockTexts);
+      continue;
+    }
+    if (entry.type === 'user' && texts.length > 0) break;
+  }
+  return texts.length > 0 ? texts.join('\n') : null;
+}
+```
+
+Test: lines `[assistant 'first'] [user] [assistant 'part 1'] [assistant tool_use] [assistant 'part 2'] [junk]` →
+`'part 1\npart 2'`.
+
+**`src/idle.ts`** — `Activity` gains optional `transcript?: string` (parsed when a string);
+`shouldClose(activity, now, lastWrite: number | null = null, idleMs = IDLE_MS)`: false when null or busy;
+otherwise `now - Math.max(activity.at, lastWrite ?? 0) >= idleMs`. Test: a recent `lastWrite` keeps it open.
+
+**`src/gatekeeper.ts`** — deps and flow:
+
+```ts
+export interface GatekeeperDeps {
+  env: Env;
+  platform: string;
+  wtPath: string;
+  random: () => string;
+  writeFile: (path: string, content: string) => void;
+  openTab: (command: Command) => Promise<void>;
+  waitFor: (files: HelperFiles, limits: WaitLimits) => Promise<WaitOutcome>;
+  log: (entry: LogEntry) => void;
+  /** Absolute folder of this plugin's scripts. */
+  scriptsDir: string;
+  /** Set when the plugin was loaded with --plugin-dir, so helpers load it the same way. */
+  pluginDir?: string;
+  fileExists: (path: string) => boolean;
+  /** Current messaging name of a running session, or null when it has none. */
+  sessionName: (sessionId: string) => string | null;
+  /** Installs the Terminal profile if missing; true only if it was already there (Terminal reads new profiles on restart). */
+  profileReady: () => boolean;
+  /** Best-effort removal of helper folders older than 7 days. */
+  prune: () => void;
+  limits?: WaitLimits;
+}
+
+function safe(action: () => void): void {
+  try {
+    action();
+  } catch {
+    // must never change the outcome
+  }
+}
+```
+
+Flow of `runGatekeeper` (log calls go through `safe`):
+1. Parse; step aside for unreadable input, teammates, no screen (as before).
+2. `if (call.subagentType === 'fork' && !deps.fileExists(call.transcriptPath)) call = { ...call, subagentType: undefined }`.
+3. `const messageable = deps.sessionName(call.sessionId) !== null`; if `call.background && !messageable`, set
+   `background: false` and log `background-as-waiting`.
+4. `safe(deps.prune)`.
+5. `launch()` writes `settings` (with `scriptsDir`), `task` (full prompt), `prompt` (`promptText`), `rule`,
+   `deliver` if background; builds `claudeArgs(call, id, files, deps.pluginDir)`; opens
+   `tabCommand(..., deps.profileReady())`. Any throw → fallback `systemMessage` (as before).
+6. From here the tab is open; nothing may return null. Background → `deny(startedReason(id))`.
+7. `let outcome; try { outcome = await deps.waitFor(files, limits) } catch { outcome = { kind: 'timeout' } }`.
+8. `answer` → deny answer; `closed` → deny closed; `timeout` → `safe(() => deps.writeFile(files.deliver, ''))`,
+   deny `timeoutReason(id, minutes, messageable)`; `never-started` → `safe(() => deps.writeFile(files.cancelled, ''))`,
+   `systemMessage(fallbackWarning(\`the tab did not start within ${Math.round(limits.startGraceMs / 1000)} seconds\`))`.
+
+New tests (plus the old ones adapted to the new deps): fork without transcript runs plain; background with no
+session name waits and returns the answer; prune throwing does not matter; log throwing after the tab opened still
+returns the answer; waitFor rejecting gives the timeout denial; never-started writes `cancelled`; settings file
+contains the catcher hook path under `scriptsDir`; `profileReady() === false` omits `--profile`.
+
+**`src/catcher.ts`** — changes:
+
+```ts
+export const EMPTY_ANSWER = '(The helper finished without writing a text reply. Look at its tab for what it did.)';
+
+export interface CatcherDeps {
+  exists: (path: string) => boolean;
+  writeAtomic: (path: string, content: string) => void;
+  lastAssistantText: (transcriptPath: string) => string | null;
+  startIdleWatcher: (id: string) => void;
+  /** Current messaging name of a running session, or null. */
+  sessionName: (sessionId: string) => string | null;
+  now: () => number;
+}
+
+export function deliverInstruction(parentName: string): string {
+  return `Now deliver your answer: the session that started you is not waiting for it. SendMessage your complete answer above, unchanged, to the session named "${parentName}". Send it once.`;
+}
+```
+
+In `runCatcher`: activity written as `{ busy: false, at, transcript }` (transcript only when given); answer =
+first non-empty of `last_assistant_message`, transcript text, `EMPTY_ANSWER`; delivery block only when the deliver
+flag exists, `stop_hook_active` is not true, and `deps.sessionName(VA_PARENT_SESSION)` is not null (name goes in the
+instruction). Tests adapted: empty `last_assistant_message` falls back to transcript, then to `EMPTY_ANSWER`; no
+block when the parent has no name.
+
+**`src/real-deps.ts`** — `openTab` no longer installs the profile. Add:
+
+```ts
+export function profileReady(): boolean {
+  return !ensureTerminalProfile(process.env).written;
+}
+
+export function pruneHelpers(env: Env, now = Date.now(), maxAgeMs = 7 * 24 * 60 * 60_000): void {
+  const dir = join(dataDir(env), 'helpers');
+  let names: string[];
+  try {
+    names = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    const path = join(dir, name);
+    try {
+      if (now - statSync(path).mtimeMs > maxAgeMs) rmSync(path, { recursive: true, force: true });
+    } catch {
+      // in use or already gone
+    }
+  }
+}
+
+export function sessionNameOf(env: Env): (sessionId: string) => string | null {
+  return (sessionId) => findSessionName(readSessionFiles(sessionsDir(env)), sessionId);
+}
+
+export function lastWriteMs(path: string | undefined): number | null {
+  if (path === undefined) return null;
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return null;
+  }
+}
+```
+
+Test `pruneHelpers` with a temp `LOCALAPPDATA`, one folder back-dated with `utimesSync` and one fresh.
+
+**`hooks/hooks.json`** — only `PreToolUse` (matcher `Agent|Task`, timeout 3700). `test/hooks-config.test.ts`:
+keep the PreToolUse and scripts-exist tests; replace the T4.2 test with "no Stop or UserPromptSubmit hooks in
+hooks.json" and "helper settings point at catcher-hook.ts and activity-hook.ts, which exist".
+
+**`scripts/gatekeeper-hook.ts`**:
+
+```ts
+// PreToolUse hook on Agent: opens the helper as a visible tab (see src/gatekeeper.ts).
+import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { text } from 'node:stream/consumers';
+import { runGatekeeper } from '../src/gatekeeper.ts';
+import { claudeDir, isInsideFolder } from '../src/paths.ts';
+import { appendLog, openTab, profileReady, pruneHelpers, sessionNameOf, waitForFiles, writeFileMkdir } from '../src/real-deps.ts';
+import { fallbackWarning } from '../src/reasons.ts';
+
+const scriptsDir = import.meta.dirname;
+const pluginRoot = join(scriptsDir, '..');
+const installed = isInsideFolder(pluginRoot, join(claudeDir(process.env), 'plugins'));
+
+try {
+  const output = await runGatekeeper(await text(process.stdin), {
+    env: process.env,
+    platform: process.platform,
+    wtPath: 'wt.exe',
+    random: () => randomBytes(2).toString('hex'),
+    writeFile: writeFileMkdir,
+    openTab,
+    waitFor: waitForFiles,
+    log: (entry) => appendLog(process.env, entry),
+    scriptsDir,
+    ...(installed ? {} : { pluginDir: pluginRoot }),
+    fileExists: existsSync,
+    sessionName: sessionNameOf(process.env),
+    profileReady,
+    prune: () => pruneHelpers(process.env),
+  });
+  if (output !== null) process.stdout.write(JSON.stringify(output));
+} catch (error) {
+  // Never leave the session stuck: the hidden helper runs as usual, with a one-line warning (spec requirement 7).
+  const why = error instanceof Error ? error.message : String(error);
+  try {
+    appendLog(process.env, { decision: 'error', why: error instanceof Error ? error.stack ?? why : why });
+  } catch {
+    // nothing more we can do
+  }
+  process.stdout.write(JSON.stringify({ systemMessage: fallbackWarning(`visible-agents failed: ${why}`) }));
+}
+```
+
+**`scripts/catcher-hook.ts`** passes `sessionName: sessionNameOf(process.env)`. **`scripts/idle-watcher.ts`**
+computes `const activity = parseActivity(readOrNull(files.activity))` and calls
+`shouldClose(activity, Date.now(), lastWriteMs(activity?.transcript))`.
+
+**README (T7.1)** — one-line install:
+`claude plugin marketplace add zakhodgsonamauk/visible-agents && claude plugin install visible-agents@visible-agents`.
+Known limits add: built-in Explore/Plan helpers run as plain Claude; a helper with no model given uses your
+default model, not the starting session's; a background answer is delivered only when the starting session has a
+Claude Code session file (otherwise the start waits instead); first helper after install may open with the default
+Terminal profile until Terminal restarts; Agent SDK detection relies on `CLAUDE_CODE_ENTRYPOINT` and
+`CLAUDE_CODE_SESSION_ATTENDED` (SDK run not yet verified).
+
+---
+
 ## Ground rules for the builder
 
 - Work on a branch, not `main`: `git checkout -b feat/visible-agents` from `design/visible-agents`.
@@ -1969,3 +2393,160 @@ open a fresh session in a small scratch project, and run `/orchestrator-supacond
 including a `claude -p` run and a second-opinion deep job leaving helpers hidden (log shows `step-aside`).
 Record results in `conductor/tracks/visible-agents_20261128/verification.md` with log excerpts. Report
 anything that failed plainly.
+
+---
+
+## Plan Evaluation Report
+
+**Track**: visible-agents_20261128
+**Evaluator**: loop-plan-evaluator (Step 2), with CTO-style technical review
+**Date**: 2026-11-28
+**Board Review**: not run (the user asked for no Board of Directors)
+
+| Check | Status |
+|-------|--------|
+| Scope Alignment | PASS (all 10 spec requirements covered; one small extra, non-blocking N12) |
+| Overlap Detection | PASS (no other tracks, no existing code) |
+| Dependencies | PASS (user-approval steps called out; see N13) |
+| Task Quality | FAIL (fix 1: a manual check cannot pass as written) |
+| Proving-test coverage | FAIL (fixes 2-4: a false PASS is possible, and two risky assumptions are untested) |
+| DAG Valid | FAIL (fix 5: parallel tasks edit the same files; dependencies missing) |
+| Code correctness (hand-traced) | PASS. Traced by hand: naming slug (all 4 tests), wait loop (all 6), gatekeeper with fake deps (all 9), catcher (all 6), tab/wrapper regexes, reasons, idle, transcript, real-deps, terminal-profile, hooks-config. All would pass. No enums, parameter properties or namespaces; inline `type` imports are fine for Node 25 type stripping. |
+
+### Verdict: FAIL
+
+The code is sound. Five small plan edits are needed before execution. None of them is a redesign.
+
+### Blocking fixes
+
+1. **T4.2 Step 7 (and T3.3): manual check hangs for 60 minutes.** The catcher (`Stop`) and activity
+   (`UserPromptSubmit`) hooks are registered in the plugin's `hooks/hooks.json`. But the manual checks load the
+   plugin only in the starting session (`claude --plugin-dir ...`). The helper tab runs plain `claude`, so it
+   has no catcher, `answer.md` is never written, and the gatekeeper waits the full 60 minutes. Nested helpers
+   cannot be tested in dev for the same reason. This also departs from the design ("extra settings passed to
+   each helper session add an end-of-turn (Stop) hook"), and it makes every session the user opens start Node
+   on every turn and every prompt.
+   **Correction:**
+   - Give `helperSettings(who)` a `pluginRoot` argument and have it emit
+     `hooks: { Stop: [{hooks:[{type:'command',command:'node',args:[join(pluginRoot,'scripts','catcher-hook.ts')],timeout:15}]}], UserPromptSubmit: [{hooks:[{type:'command',command:'node',args:[join(pluginRoot,'scripts','activity-hook.ts')],timeout:5}]}] }`.
+     The gatekeeper passes `pluginRoot = deps.env.CLAUDE_PLUGIN_ROOT ?? join(import.meta.dirname, '..')`
+     (add `pluginRoot` to `GatekeeperDeps`).
+   - Remove `Stop` and `UserPromptSubmit` from `hooks/hooks.json`. Change the T4.2 hooks-config test to assert
+     that `hooks.json` has only `PreToolUse`, and extend `test/setup.test.ts` to assert the two hook script paths.
+   - In `claudeArgs`, add `'--plugin-dir', pluginRoot` when `pluginRoot` is not under
+     `~/.claude/plugins` (the plugin was loaded with `--plugin-dir`), so nested helpers work in dev. Test it.
+   - Add a step to T1.8: confirm that a Stop hook given in a `--settings` file runs in the tab.
+
+2. **T1.2: a false PASS is possible, and it decides the architecture (A, or backup B).** `started` is logged
+   before the sleep. If `SPIKE_SLEEP_MS` from the `--settings` `env` block never reaches the hook process,
+   five hooks running one after another would all finish at once, start within 2 s of each other, and look
+   side by side.
+   **Correction:** in T1.2, a PASS also requires each of the 5 lines to show `ended - started >= 19 s` and
+   `env.SPIKE_SLEEP_MS = "20000"`. Record that `--settings` `env` reaches hook processes. Fix 1 relies on that
+   too (`VA_HELPER_ID`, `VA_ROOT` and `VA_PARENT_SESSION` reach the catcher and the nested gatekeeper only
+   that way).
+
+3. **T1.5: the real hook time limit (3700 s) is never proven.** The design says "confirm the 60-minute hook
+   time limit is allowed". T1.5 tests `timeout: 700` with a 650 s sleep. If Claude Code caps hook timeouts
+   (for example at 10 or 30 minutes), the gatekeeper is killed. A timed-out hook does not block, so the hidden
+   helper then runs as well as the visible one: duplicate work.
+   **Correction:** `settings-s5.json` uses `"timeout": 3700` (the value in `hooks/hooks.json`) with
+   `SPIKE_SLEEP_MS=650000`, and a second background run uses `SPIKE_SLEEP_MS=1900000` (31 min) to detect a
+   30-minute cap. Record both. If the time limit is capped, set `DEFAULT_LIMITS.limitMs` to the cap minus
+   2 minutes, and set the `reasons`/`timeoutReason` minutes from it.
+
+4. **T1.3: answer length is never tested.** Answers from supaconductor evaluators and executors are often
+   10-30k characters. Whether Claude Code cuts a long `permissionDecisionReason` short is unknown. If it does,
+   answers are lost without any error.
+   **Correction:** add a T1.3 variant whose deny reason carries a 30,000-character answer with a unique marker
+   at the end. Ask Claude to quote the marker. If it is cut short, change `answerReason` to include the first
+   ~8,000 characters plus "The full answer is in <answer.md path>; Read it before continuing". Pass the path
+   in from the gatekeeper and test it.
+
+5. **DAG: parallel tasks edit the same files, and dependencies are missing.** T4.1-T4.2 run side by side with
+   T3.1-T3.3. But T4.2 edits `hooks/hooks.json` and `test/hooks-config.test.ts`, both created by T3.3, and
+   `scripts/catcher-hook.ts` imports `startIdleWatcher`/`writeAtomic` from T3.2's `src/real-deps.ts`.
+   **Correction:** in the DAG block, make T4.2 depend on T3.3. Also add the missing edges:
+   - T2.5 depends on T2.4 (imports `AgentCall`; tsc fails otherwise);
+   - T1.3 depends on T2.6 (needs `answerReason` text);
+   - T1.8 depends on T2.5 (already said in the prose; put it in the DAG).
+
+### Non-blocking fixes
+
+- **N1. Idle closer can kill a working helper (T4.2 / `src/idle.ts`).** A follow-up arriving as a
+  cross-session message may not fire `UserPromptSubmit`. Activity then stays `busy:false` with the old time,
+  and the tab is killed mid-reply 10 minutes after the first answer. Correction: have the catcher store
+  `transcript_path` in `activity.json`. `idle-watcher.ts` then treats the transcript file's modified time as
+  activity too (`shouldClose` uses `max(at, mtime)`). In T1.6, record whether an incoming message fires
+  `UserPromptSubmit`.
+- **N2. Duplicate helper after `never-started` (T3.1).** A tab that starts after the 30-second grace still
+  runs alongside the hidden fallback. Correction: before returning the fallback, the gatekeeper writes a
+  `cancelled` file (add it to `HelperFiles`). `wrapperScript` adds `if (Test-Path -LiteralPath <cancelled>) { exit 0 }`
+  before `& claude`.
+- **N3. An error after the tab opens lets the hidden helper run too (T3.1).** `deps.log` and `waitFor` can
+  throw after `launch` succeeds, and the hook script's catch then outputs nothing. Correction: wrap `deps.log`
+  in try/catch inside `runGatekeeper`. After a successful launch, any exception writes `files.deliver` and
+  returns `deny(startedReason(id))`.
+- **N4. Spec requirement 7 ("gatekeeper fails → one-line warning") is not met.** `scripts/gatekeeper-hook.ts`
+  only logs. Correction: in its catch, write `{ systemMessage: fallbackWarning('internal error, see the log') }`
+  to stdout.
+- **N5. An empty `last_assistant_message: ""` saves an empty answer (`src/catcher.ts`).** Correction: use
+  `str(input.last_assistant_message) ?? fromTranscript() ?? '(the helper finished without a text reply)'`.
+- **N6. Prompt passed on the command line (T2.5 / T1.8).** Windows caps a command line at 32,767 characters.
+  Correction: whatever T1.8 finds, prompts over ~24,000 characters always use the "Read your task from
+  <prompt file>" fallback. A prompt starting with `-` would be read as an option: put `'--'` before `$vaPrompt`
+  if T1.8 shows `claude` accepts it.
+- **N7. The first window can split.** Five simultaneous `wt -w va-x new-tab` calls with no existing window
+  may open more than one window. Correction: add a burst test to T1.8. If the window splits, the gatekeeper
+  holds a short lock file (`helpers/<window>.lock`) while it opens the first tab.
+- **N8. Terminal profile on first use (T3.2).** Windows Terminal reads fragments when it starts. In an
+  already-running Terminal the first tabs fall back to the default profile: the title gets overwritten and
+  the tab does not close on exit. Correction: also call `ensureTerminalProfile` from a `SessionStart` hook, or
+  from the install step, and say in the README "restart Windows Terminal once after install".
+- **N9. T1.4: the teammate field is assumed, never seen.** Agent teams are on in the user's settings, so
+  actually spawn one teammate in T1.4 to confirm `tool_input.team_name`. Otherwise teammate spawns could be
+  turned into tabs.
+- **N10. T1.5: no fallback screen signal.** Name fallback signals to record in case second-opinion's Agent SDK
+  children inherit `CLAUDE_CODE_ENTRYPOINT=cli` from the interactive session that started the MCP server:
+  for example `CLAUDE_AGENT_SDK_VERSION`, any hook-input difference, or the parent `claude` process using
+  `--output-format stream-json`. Log all environment keys for that run, not just `CLAUDE*`.
+- **N11. T1.3: no burst test in auto mode.** Add a burst of 5 denied helpers in `auto` mode and confirm that
+  repeated denials do not pause the session or prompt the user.
+- **N12. Scope extra and churn (T0.1 Step 6).** The project `.claude/settings.json` Stop hook runs the full
+  `npm run check` (up to 300 s) at every turn end. It is not in the spec, and it fails every turn until
+  `npm install` is approved. Drop it, or add it only after T0.1 Step 7 succeeds.
+- **N13. User is away: say what can go ahead meanwhile.** These steps need the user: T0.1 Step 1
+  (`npm install`), T1.5 (`~/.claude/settings.json`), T1.10 Step 3, T6.1 (adds runtime dependency
+  `@modelcontextprotocol/sdk`, which contradicts the spec's "no runtime npm dependencies"; needs the user's
+  OK), and T7.2/T7.3 (GitHub). Note that T1.1-T1.4, T1.6-T1.9 and Phase 2's `node --test` need no npm
+  packages and can go ahead; typecheck and lint wait for approval.
+- **N14. Windows hygiene (T3.2 / T2.5).**
+  - `launchEnv` and `STRIP_ENV` should also drop `VA_*`; the helper settings set them again.
+  - Restore multi-manager's kill-on-close Job (`jobSnippet` in `wrapper.ts`) in `wrapperScript`, so anything a
+    helper starts dies when the user closes its tab. The idle closer's `taskkill /T` only covers its own close.
+- **N15. Helper folders are never cleaned up.** Correction: the gatekeeper prunes `helpers/*` folders older
+  than 7 days (best effort, errors ignored).
+- **N16. Transcript fallback returns only part of a reply (T2.8).** Claude Code writes one JSONL line per
+  content block, so the fallback returns only the last text block. Correction: join consecutive trailing
+  assistant lines that share `message.id`.
+- **N17. Test numbering differs between spec and plan.** The spec says "proving tests 1-8" and "proving test 6"
+  for NEEDS YOU; the plan uses T1.2-T1.9 (NEEDS YOU = T1.7). Add the mapping at the top of
+  `spike/results.md`.
+- **N18. Spec asks for a one-line install (T7.1).** Chain the README install with `&&` into one line.
+- **N19. Hardcoded grace period (T3.1).** The `never-started` message hardcodes "30 seconds". Use
+  `limits.startGraceMs`.
+- **N20. Model when none is given.** With no `model` in the call, a hidden helper inherits the parent's model,
+  but the tab uses the user's default model. Note it in the README's known limits, unless T1.4 shows a model
+  field in the hook input.
+- **N21. The DAG is ASCII only.** Optional: add a machine-readable `dag:` block for the parallel dispatcher.
+
+### CTO review summary
+
+- **Architecture.** Sound and testable. Every outside action is passed in as a dependency, the files on disk
+  form a simple contract, and there is no shared database. The deny-with-answer approach depends on how
+  Claude Code treats denials. Fixes 2-4 and N11 make sure the proving tests check exactly those points.
+- **Failure handling.** The rule "never leave the starting session stuck" is mostly met. The remaining gaps
+  are duplicate-helper paths (N2, N3, fix 3) and one false "idle" (N1).
+- **Windows specifics.** Quoting matches multi-manager: `psQuote` with curly quotes, `;` escaped for `wt`,
+  `-EncodedCommand`, no `windowsHide` on `wt.exe`, `CLAUDE_*` variables stripped. The new risks are the
+  command-line length (N6), creating the first window in a burst (N7) and when fragments load (N8).

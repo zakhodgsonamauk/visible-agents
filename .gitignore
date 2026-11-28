@@ -1,0 +1,3 @@
+node_modules/
+conductor/tracks/*/spike/log*.jsonl
+conductor/tracks/*/spike/out-*.txt

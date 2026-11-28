@@ -1,0 +1,1 @@
+{"env":{"SPIKE_MODE":"detach"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"node","args":["C:/dev/visible-agents/conductor/tracks/visible-agents_20261128/spike/detach-hook.ts"],"timeout":15}]}]}}
