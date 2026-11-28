@@ -117,3 +117,17 @@ Not verified end to end, because no tabs or interactive sessions could be starte
 - the guard's notifier delivering to a real session (the coordinator checked the bare `claude -p` command, about 9 s);
 - a hand-closed background tab being reported;
 - the "five helpers, five answers" criterion re-run after F3.
+
+## Orchestrator fixes after fix cycle 1 (real-tab tests, 2026-11-28)
+
+- 7340f51 — The catcher skips replies while Stop's `background_tasks` is non-empty (a helper ran its task as a
+  background shell and its interim reply was captured). `delivered` is now written only by a PostToolUse hook on
+  SendMessage (`scripts/delivered-hook.ts`) after delivery was asked, so a helper that declines to send keeps its
+  guard, which delivers the answer (or reports the close) when the tab ends.
+- (this commit) The tab script always exits 0 and the idle closer kills only the processes the tab script started,
+  so tabs close even under Terminal's default profile (used until Terminal restarts and loads the fragment).
+
+Real-tab results after these fixes: a background helper whose tab was closed mid-task was reported to the starting
+session as "closed before giving an answer" by the guard's notifier (~12 s); 5 helpers at once incl. a nested one
+returned all 5 answers (nested 42 relayed through its parent helper). Full `/orchestrator-supaconductor:go` run
+(before fix cycle 1) completed with 6 visible helpers.
