@@ -6,7 +6,7 @@ import { answerReason, closedReason, fallbackWarning, startedReason, timeoutReas
 import { checkScreen } from './screen.ts';
 import { HELPER_RULE, helperSettings, promptText } from './setup.ts';
 import { claudeArgs, tabCommand, wrapperScript, type Command } from './tab.ts';
-import { DEFAULT_LIMITS, type WaitLimits, type WaitOutcome } from './wait.ts';
+import { DEFAULT_LIMITS, type StartOutcome, type WaitLimits, type WaitOutcome } from './wait.ts';
 
 export type HookOutput =
   | { hookSpecificOutput: { hookEventName: 'PreToolUse'; permissionDecision: 'deny'; permissionDecisionReason: string } }
@@ -27,6 +27,8 @@ export interface GatekeeperDeps {
   writeFile: (path: string, content: string) => void;
   openTab: (command: Command) => Promise<void>;
   waitFor: (files: HelperFiles, limits: WaitLimits) => Promise<WaitOutcome>;
+  /** Waits only until the tab shows it started (background requests). */
+  waitForStart: (files: HelperFiles, limits: WaitLimits) => Promise<StartOutcome>;
   log: (entry: LogEntry) => void;
   /** Absolute folder of this plugin's scripts. */
   scriptsDir: string;
@@ -53,6 +55,16 @@ function safe(action: () => void): void {
 
 function deny(reason: string): HookOutput {
   return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } };
+}
+
+/**
+ * Gives up on a tab that has not started: one that starts after all exits at once instead of doing the task twice.
+ * Returns false if it started after all: the tab checks `cancelled` before it writes its pid, so a pid seen after
+ * `cancelled` was written means it got past that check and is running (evaluation N5).
+ */
+function cancelTab(files: HelperFiles, deps: GatekeeperDeps): boolean {
+  safe(() => deps.writeFile(files.cancelled, ''));
+  return !deps.fileExists(files.wrapperPid);
 }
 
 /** Helper folders are kept for 7 days; reusing one would hand back its old answer (evaluation F4). */
@@ -122,19 +134,35 @@ export async function runGatekeeper(raw: string, deps: GatekeeperDeps): Promise<
     return { systemMessage: fallbackWarning(why) };
   }
 
-  // The tab is open: from here on, nothing may hand the task to the hidden helper as well (plan review N3).
+  const limits = deps.limits ?? DEFAULT_LIMITS;
+  const notStarted = () => ({ systemMessage: fallbackWarning(`the tab did not start within ${Math.round(limits.startGraceMs / 1000)} seconds`) });
+
+  // wt.exe returns before the tab runs anything, so a background helper is reported started only once its tab
+  // shows it is running (evaluation F1). From then on, nothing may hand the task to the hidden helper as well.
   if (call.background) {
+    let start: StartOutcome;
+    try {
+      start = await deps.waitForStart(files, limits);
+    } catch {
+      start = 'never-started';
+    }
+    if (start === 'never-started' && cancelTab(files, deps)) {
+      log({ decision: 'never-started', why: 'background request', helper: id });
+      return notStarted();
+    }
     log({ decision: 'started-background', why: 'background request', helper: id });
     return deny(startedReason(id));
   }
 
-  const limits = deps.limits ?? DEFAULT_LIMITS;
-  let outcome: WaitOutcome;
-  try {
-    outcome = await deps.waitFor(files, limits);
-  } catch {
-    outcome = { kind: 'timeout' };
-  }
+  const waitOnce = async (): Promise<WaitOutcome> => {
+    try {
+      return await deps.waitFor(files, limits);
+    } catch {
+      return { kind: 'timeout' };
+    }
+  };
+  let outcome = await waitOnce();
+  if (outcome.kind === 'never-started' && !cancelTab(files, deps)) outcome = await waitOnce();
   log({ decision: `waited-${outcome.kind}`, why: 'waiting request', helper: id });
   switch (outcome.kind) {
     case 'answer':
@@ -145,8 +173,7 @@ export async function runGatekeeper(raw: string, deps: GatekeeperDeps): Promise<
       safe(() => deps.writeFile(files.deliver, ''));
       return deny(timeoutReason(id, Math.round(limits.limitMs / 60_000), messageable));
     case 'never-started':
-      // A tab that starts after all exits at once instead of doing the task twice.
-      safe(() => deps.writeFile(files.cancelled, ''));
-      return { systemMessage: fallbackWarning(`the tab did not start within ${Math.round(limits.startGraceMs / 1000)} seconds`) };
+      cancelTab(files, deps);
+      return notStarted();
   }
 }

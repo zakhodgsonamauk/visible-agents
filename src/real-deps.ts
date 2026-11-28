@@ -6,7 +6,7 @@ import { dataDir, helperFiles, logPath, type Env, type HelperFiles } from './pat
 import { findSessionName, readSessionFiles, sessionsDir } from './sessions.ts';
 import type { Command } from './tab.ts';
 import { ensureTerminalProfile } from './terminal-profile.ts';
-import { waitForHelper, type WaitLimits, type WaitOutcome } from './wait.ts';
+import { waitForHelper, waitForStart, type StartOutcome, type WaitDeps, type WaitLimits, type WaitOutcome } from './wait.ts';
 
 export function writeFileMkdir(path: string, content: string): void {
   mkdirSync(dirname(path), { recursive: true });
@@ -124,8 +124,9 @@ export function openTab(command: Command): Promise<void> {
   });
 }
 
-export function waitForFiles(files: HelperFiles, limits: WaitLimits): Promise<WaitOutcome> {
-  return waitForHelper({
+/** The 500 ms wait loops keep the cheap alive check; a recycled pid within one wait is not a real risk. */
+function waitDeps(files: HelperFiles): WaitDeps {
+  return {
     readAnswer: () => readOrNull(files.answer),
     hasExited: () => existsSync(files.exit),
     wrapperAlive: () => {
@@ -134,7 +135,15 @@ export function waitForFiles(files: HelperFiles, limits: WaitLimits): Promise<Wa
     },
     now: Date.now,
     sleep: async (ms) => { await delay(ms); },
-  }, limits);
+  };
+}
+
+export function waitForFiles(files: HelperFiles, limits: WaitLimits): Promise<WaitOutcome> {
+  return waitForHelper(waitDeps(files), limits);
+}
+
+export function waitForStartFiles(files: HelperFiles, limits: WaitLimits): Promise<StartOutcome> {
+  return waitForStart(waitDeps(files), limits);
 }
 
 export function appendLog(env: Env, entry: object): void {
