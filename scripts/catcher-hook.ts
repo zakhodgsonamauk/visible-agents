@@ -2,7 +2,7 @@
 import { existsSync } from 'node:fs';
 import { text } from 'node:stream/consumers';
 import { runCatcher, type StopInput } from '../src/catcher.ts';
-import { appendLog, readOrNull, sessionNameOf, startIdleWatcher, writeAtomic } from '../src/real-deps.ts';
+import { appendLog, readOrNull, sessionNameOf, startIdleWatcher, waitingOnHelpers, writeAtomic } from '../src/real-deps.ts';
 import { lastAssistantTextFrom } from '../src/transcript.ts';
 
 if (process.env.VA_HELPER_ID) {
@@ -17,6 +17,7 @@ if (process.env.VA_HELPER_ID) {
       },
       startIdleWatcher,
       sessionName: sessionNameOf(process.env),
+      waitingOnHelpers: waitingOnHelpers(process.env),
       now: Date.now,
     });
     if (output !== null) process.stdout.write(JSON.stringify(output));

@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { parseAgentCall, type AgentCall } from './hook-input.ts';
 import { helperId, windowName } from './naming.ts';
 import { helperFiles, type Env, type HelperFiles } from './paths.ts';
@@ -61,6 +62,11 @@ async function launch(call: AgentCall, id: string, files: HelperFiles, deps: Gat
   deps.writeFile(files.prompt, promptText(call.prompt, files.task));
   deps.writeFile(files.rule, HELPER_RULE);
   if (call.background) deps.writeFile(files.deliver, '');
+  // A helper that starts background helpers of its own is not finished until they answer (end-to-end test).
+  const parentHelper = deps.env.VA_HELPER_ID;
+  if (call.background && parentHelper !== undefined && parentHelper !== '') {
+    deps.writeFile(join(helperFiles(deps.env, parentHelper).children, id), '');
+  }
   const script = wrapperScript(id, call.cwd, files, claudeArgs(call, id, files, deps.pluginDir));
   await deps.openTab(tabCommand(deps.wtPath, windowName(root), id, call.cwd, script, deps.profileReady()));
 }

@@ -4,6 +4,7 @@ export const HELPER_RULE = [
   'You are a visible helper: another Claude Code session started you in this Windows Terminal tab instead of a hidden subagent.',
   'The person can watch this tab and may type into it.',
   "Your first finished reply is handed back to the session that started you as your result, exactly like a subagent's final report.",
+  'If you start helpers of your own, your result is the reply you give after their answers have arrived.',
   'Make that reply complete and self-contained. Do not end it with a question unless you cannot continue without an answer.',
   '',
 ].join('\n');

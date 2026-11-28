@@ -187,3 +187,17 @@ test('closed before answering: tells Claude', async () => {
   const f = fakeDeps({ waitFor: async () => ({ kind: 'closed' }) });
   assert.match(reasonOf(await runGatekeeper(input(), f.deps)), /closed before giving an answer/);
 });
+
+test("a background helper started by a helper is recorded as that helper's child", async () => {
+  const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'outer-1', VA_ROOT: 'aaaa1111-2222' } });
+  await runGatekeeper(input({ run_in_background: true }), f.deps);
+  const outer = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1');
+  assert.ok(f.written.has(join(outer.children, 'check-login-3f2a')));
+});
+
+test('a waiting helper started by a helper is not recorded as a child', async () => {
+  const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'outer-1' } });
+  await runGatekeeper(input(), f.deps);
+  const outer = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'outer-1');
+  assert.equal([...f.written.keys()].some((path) => path.startsWith(outer.children)), false);
+});

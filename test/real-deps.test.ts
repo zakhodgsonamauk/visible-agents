@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { appendLog, lastWriteMs, launchEnv, profileReady, pruneHelpers, readOrNull, readPid, sessionNameOf, writeAtomic, writeFileMkdir } from '../src/real-deps.ts';
-import { dataDir, logPath } from '../src/paths.ts';
+import { appendLog, lastWriteMs, launchEnv, profileReady, pruneHelpers, readOrNull, readPid, sessionNameOf, waitingOnHelpers, writeAtomic, writeFileMkdir } from '../src/real-deps.ts';
+import { dataDir, helperFiles, logPath } from '../src/paths.ts';
 
 const tempDir = () => mkdtempSync(join(tmpdir(), 'va-'));
 
@@ -90,4 +90,32 @@ test('last write time of a file, or null', () => {
   assert.equal(typeof lastWriteMs(path), 'number');
   assert.equal(lastWriteMs(undefined), null);
   assert.equal(lastWriteMs(join(tempDir(), 'missing')), null);
+});
+
+test('a helper is waiting on its own helpers only while one is alive and has not answered', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  const outer = helperFiles(env, 'outer');
+  const child = (id: string, files: Record<string, string>) => {
+    writeFileMkdir(join(outer.children, id), '');
+    const c = helperFiles(env, id);
+    for (const [key, content] of Object.entries(files)) writeFileMkdir((c as unknown as Record<string, string>)[key], content);
+  };
+  const waiting = waitingOnHelpers(env);
+  assert.equal(waiting('outer'), false, 'no children folder');
+  child('answered', { answer: 'done', wrapperPid: String(process.pid) });
+  child('dead', { wrapperPid: '999999' });
+  assert.equal(waiting('outer'), false, 'answered and dead children do not count');
+  child('alive', { wrapperPid: String(process.pid) });
+  assert.equal(waiting('outer'), true, 'a live child without an answer counts');
+});
+
+test('a child whose tab has not recorded its pid counts only for its first minute', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  const outer = helperFiles(env, 'outer');
+  writeFileMkdir(join(outer.children, 'starting'), '');
+  writeFileMkdir(helperFiles(env, 'starting').settings, '{}');
+  assert.equal(waitingOnHelpers(env)('outer'), true);
+  const old = (Date.now() - 120_000) / 1000;
+  utimesSync(helperFiles(env, 'starting').dir, old, old);
+  assert.equal(waitingOnHelpers(env)('outer'), false);
 });

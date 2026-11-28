@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { dataDir, logPath, type Env, type HelperFiles } from './paths.ts';
+import { dataDir, helperFiles, logPath, type Env, type HelperFiles } from './paths.ts';
 import { findSessionName, readSessionFiles, sessionsDir } from './sessions.ts';
 import type { Command } from './tab.ts';
 import { ensureTerminalProfile } from './terminal-profile.ts';
@@ -131,4 +131,27 @@ export function lastWriteMs(path: string | undefined): number | null {
 export function startIdleWatcher(id: string): void {
   const script = join(import.meta.dirname, '..', 'scripts', 'idle-watcher.ts');
   spawn(process.execPath, [script, id], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+}
+
+/** A child counts while its tab is alive without an answer, or for its first minute before the tab records its pid. */
+export function waitingOnHelpers(env: Env, now = Date.now): (id: string) => boolean {
+  return (id) => {
+    let children: string[];
+    try {
+      children = readdirSync(helperFiles(env, id).children);
+    } catch {
+      return false;
+    }
+    return children.some((child) => {
+      const files = helperFiles(env, child);
+      if (existsSync(files.answer) || existsSync(files.exit)) return false;
+      const pid = readPid(files.wrapperPid);
+      if (pid !== null) return isAlive(pid);
+      try {
+        return now() - statSync(files.dir).mtimeMs < 60_000;
+      } catch {
+        return false;
+      }
+    });
+  };
 }

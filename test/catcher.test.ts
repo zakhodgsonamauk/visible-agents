@@ -17,6 +17,7 @@ function fake(existing: string[] = [], over: Partial<CatcherDeps> = {}) {
     lastAssistantText: () => 'from transcript',
     startIdleWatcher: (id) => { watchers.push(id); },
     sessionName: (sessionId) => { asked.push(sessionId); return 'va-scratch-10'; },
+    waitingOnHelpers: () => false,
     now: () => 1000,
     ...over,
   };
@@ -106,4 +107,12 @@ test('a typed prompt outside a helper does nothing', () => {
   const f = fake();
   recordActivity({ LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli' }, f.deps);
   assert.equal(f.written.size, 0);
+});
+
+test('a reply given while its own helpers are still working is not the answer', () => {
+  const f = fake([files.deliver], { waitingOnHelpers: (id) => id === 'h-1' });
+  assert.equal(runCatcher({ last_assistant_message: 'Waiting on my helper.' }, env, f.deps), null);
+  assert.equal(f.written.has(files.answer), false);
+  assert.ok(f.written.has(files.activity));
+  assert.deepEqual(f.watchers, []);
 });

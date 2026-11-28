@@ -17,6 +17,8 @@ export interface CatcherDeps {
   startIdleWatcher: (id: string) => void;
   /** Current messaging name of a running session, or null. */
   sessionName: (sessionId: string) => string | null;
+  /** True while a background helper this helper started is still working without an answer. */
+  waitingOnHelpers: (id: string) => boolean;
   now: () => number;
 }
 
@@ -43,6 +45,8 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
   const transcript = str(input.transcript_path);
   deps.writeAtomic(files.activity, JSON.stringify({ busy: false, at: deps.now(), ...(transcript === undefined ? {} : { transcript }) }));
   if (deps.exists(files.answer)) return null;
+  // A reply given while its own helpers are still working is an interim one; the answer comes after theirs arrive.
+  if (deps.waitingOnHelpers(id)) return null;
 
   const fromTranscript = () => (transcript === undefined ? undefined : str(deps.lastAssistantText(transcript)));
   deps.writeAtomic(files.answer, str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER);

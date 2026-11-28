@@ -46,6 +46,8 @@ export interface HelperFiles {
   deliver: string;
   /** Present when the gatekeeper gave up on this tab; a late-starting tab script then exits at once. */
   cancelled: string;
+  /** One empty file per background helper this helper started; its answer waits until they have answered. */
+  children: string;
 }
 
 export function helperFiles(env: Env, id: string): HelperFiles {
@@ -62,5 +64,6 @@ export function helperFiles(env: Env, id: string): HelperFiles {
     activity: join(dir, 'activity.json'),
     deliver: join(dir, 'deliver-by-message'),
     cancelled: join(dir, 'cancelled'),
+    children: join(dir, 'children'),
   };
 }
