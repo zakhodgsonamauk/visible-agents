@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { deliverInstruction, EMPTY_ANSWER, recordActivity, runCatcher, type CatcherDeps } from '../src/catcher.ts';
+import { deliverInstruction, EMPTY_ANSWER, recordActivity, recordDelivery, runCatcher, type CatcherDeps } from '../src/catcher.ts';
 import { helperFiles } from '../src/paths.ts';
 
 const env = { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_HELPER_ID: 'h-1', VA_PARENT_SESSION: 'parent-id' };
@@ -99,14 +99,37 @@ test('message delivery: blocks the stop once with an instruction naming the star
   assert.equal(f.written.has(files.delivered), false, 'not delivered until the delivery turn has ended');
 });
 
-test('message delivery: the Stop after the delivery turn marks the answer delivered, and nothing more is asked', () => {
+test('message delivery: the Stop after the delivery turn does not mark it delivered (only an actual send does), and nothing more is asked', () => {
   const f = fake([files.deliver, files.answer, files.deliveryAsked]);
-  assert.equal(runCatcher({ last_assistant_message: 'Sent.', stop_hook_active: true }, env, f.deps), null);
-  assert.ok(f.written.has(files.delivered));
+  assert.equal(runCatcher({ last_assistant_message: 'I will hold the message.', stop_hook_active: true }, env, f.deps), null);
+  assert.equal(f.written.has(files.delivered), false);
   assert.equal(f.written.has(files.answer), false);
   const later = fake([files.deliver, files.answer, files.deliveryAsked, files.delivered]);
   assert.equal(runCatcher({ last_assistant_message: 'follow-up reply' }, env, later.deps), null);
   assert.equal(later.written.has(files.delivered), false);
+});
+
+test('a reply given while Claude Code background jobs are still running is not the answer', () => {
+  const f = fake([files.deliver]);
+  const running = [{ id: 'bf9da75zp', type: 'shell', description: 'Sleep 240 seconds in background' }];
+  assert.equal(runCatcher({ last_assistant_message: 'Sleep running in background.', background_tasks: running }, env, f.deps), null);
+  assert.equal(f.written.has(files.answer), false);
+  assert.deepEqual(f.watchers, []);
+  const done = fake([files.deliver]);
+  assert.equal(runCatcher({ last_assistant_message: 'DONE', background_tasks: [] }, env, done.deps)?.decision, 'block');
+  assert.equal(done.written.get(files.answer), 'DONE');
+});
+
+test('an actual send after being asked marks the answer delivered; a send before that does not', () => {
+  const asked = fake([files.deliveryAsked]);
+  recordDelivery(env, asked.deps);
+  assert.ok(asked.written.has(files.delivered));
+  const notAsked = fake();
+  recordDelivery(env, notAsked.deps);
+  assert.equal(notAsked.written.has(files.delivered), false);
+  const outside = fake([files.deliveryAsked]);
+  recordDelivery({ ...env, VA_HELPER_ID: '' }, outside.deps);
+  assert.equal(outside.written.size, 0);
 });
 
 test('message delivery: asked even when the answer is caught on a Stop another hook already blocked (stop_hook_active)', () => {

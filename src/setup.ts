@@ -34,7 +34,11 @@ export function helperSettings(s: HelperSetup): string {
       additionalDirectories: [s.helperDir],
     },
     // Only helpers run these, so they live here and not in hooks/hooks.json (plan review fix 1).
-    hooks: { Stop: hook('catcher-hook.ts', 15), UserPromptSubmit: hook('activity-hook.ts', 5) },
+    hooks: {
+      Stop: hook('catcher-hook.ts', 15),
+      UserPromptSubmit: hook('activity-hook.ts', 5),
+      PostToolUse: [{ matcher: 'SendMessage', hooks: hook('delivered-hook.ts', 5)[0].hooks }],
+    },
   };
   return `${JSON.stringify(settings, null, 2)}\n`;
 }

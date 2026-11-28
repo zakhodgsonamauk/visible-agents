@@ -42,4 +42,8 @@ test('helper settings point at catcher-hook.ts and activity-hook.ts, which exist
   assert.ok(existsSync(prompt), prompt);
   // The catcher starts this one.
   assert.ok(existsSync(join(scriptsDir, 'idle-watcher.ts')));
+  // Every helper hook script exists, whatever event it is on.
+  for (const groups of Object.values(settings.hooks) as { hooks: { args: string[] }[] }[][]) {
+    for (const group of groups) for (const hook of group.hooks) assert.ok(existsSync(hook.args[0]), hook.args[0]);
+  }
 });

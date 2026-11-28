@@ -5,6 +5,8 @@ export interface StopInput {
   transcript_path?: string;
   last_assistant_message?: string;
   stop_hook_active?: boolean;
+  /** Claude Code's own background jobs still running (background shells, monitors); `[]` when none. */
+  background_tasks?: unknown;
 }
 
 /** Handed back when a helper finished without any text reply, so the starting session never gets an empty result (plan review N5). */
@@ -53,16 +55,16 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
   }
   if (deps.exists(files.answer)) {
     if (!deps.exists(files.deliver) || deps.exists(files.delivered)) return null;
-    // This Stop ends the turn in which the helper was asked to send its answer (evaluation F3).
-    if (deps.exists(files.deliveryAsked)) {
-      deps.writeAtomic(files.delivered, '');
-      return null;
-    }
+    // Already asked. `delivered` is written only by an actual SendMessage (recordDelivery); if the helper never
+    // sends, its guard delivers the answer when the tab closes (end-to-end test: a helper declined to send).
+    if (deps.exists(files.deliveryAsked)) return null;
     // Saved without being asked to send it: caught on an already-blocked Stop, or the wait limit passed later (N1, N2).
     return askDelivery(id, env, deps, files.answer);
   }
   // A reply given while its own helpers are still working is an interim one; the answer comes after theirs arrive.
   if (deps.waitingOnHelpers(id)) return null;
+  // Same for a reply given while Claude Code's own background jobs run (end-to-end test: a background sleep).
+  if (Array.isArray(input.background_tasks) && input.background_tasks.length > 0) return null;
 
   const fromTranscript = () => (transcript === undefined ? undefined : str(deps.lastAssistantText(transcript)));
   deps.writeAtomic(files.answer, str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER);
@@ -85,6 +87,14 @@ function askDelivery(id: string, env: Env, deps: CatcherDeps, answerFile?: strin
 }
 
 /** UserPromptSubmit hook in a helper: the person typed something, so it is busy and the idle clock restarts. */
+/** PostToolUse hook on SendMessage in a helper: once asked to deliver, an actual send marks the answer delivered. */
+export function recordDelivery(env: Env, deps: Pick<CatcherDeps, 'exists' | 'writeAtomic'>): void {
+  const id = helperIdOf(env);
+  if (id === null) return;
+  const files = helperFiles(env, id);
+  if (deps.exists(files.deliveryAsked)) deps.writeAtomic(files.delivered, '');
+}
+
 export function recordActivity(env: Env, deps: Pick<CatcherDeps, 'writeAtomic' | 'now'>): void {
   const id = helperIdOf(env);
   if (id === null) return;

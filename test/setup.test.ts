@@ -29,6 +29,12 @@ test('helper settings run the answer catcher at end of turn and the activity hoo
   assert.equal(prompt.timeout, 5);
 });
 
+test('helper settings mark an answer delivered only after an actual SendMessage', () => {
+  const group = settings.hooks.PostToolUse[0];
+  assert.equal(group.matcher, 'SendMessage');
+  assert.equal(group.hooks[0].args[0], join(scriptsDir, 'delivered-hook.ts'));
+});
+
 test('helper rule says the first reply is the answer', () => {
   assert.match(HELPER_RULE, /first finished reply/);
 });
