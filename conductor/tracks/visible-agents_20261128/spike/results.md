@@ -105,5 +105,9 @@ appeared at 22:34:56. **Decision: keep the detached idle watcher.**
 
 ## Time limit (plan review fix 3)
 
-`settings-t650.json` / `settings-t1900.json`: hook `timeout: 3700`, sleep 650 s and 1 900 s. Result: see below
-(filled when the runs finish).
+`settings-t650.json` / `settings-t1900.json`: hook `timeout: 3700`, sleep 650 s and 1 900 s.
+
+Result so far (reported by the coordinator): the 650 s hook ran its full 650 s, so a hook time limit above
+10 minutes is honoured. The 1 900 s (31-minute) run was still going when Phase 3 started; no cap seen yet.
+**Decision: keep `DEFAULT_LIMITS.limitMs` at 60 minutes.** If the 1 900 s run turns out to be cut short, set it
+to the cap minus 2 minutes (and the `60 minutes` gatekeeper test with it).

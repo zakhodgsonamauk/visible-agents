@@ -1,0 +1,189 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { runGatekeeper, type GatekeeperDeps, type LogEntry } from '../src/gatekeeper.ts';
+import { helperFiles } from '../src/paths.ts';
+import { WT_PROFILE, type Command } from '../src/tab.ts';
+
+function input(toolOver: Record<string, unknown> = {}): string {
+  return JSON.stringify({
+    session_id: 'b19329fd-cedb-4440', transcript_path: 'C:\\t.jsonl', cwd: 'C:\\proj', permission_mode: 'auto',
+    hook_event_name: 'PreToolUse', tool_name: 'Agent',
+    tool_input: { prompt: 'Check the login page', description: 'Check login', subagent_type: 'Explore', ...toolOver },
+  });
+}
+
+const scriptsDir = join('C:\\plugins', 'visible-agents', 'scripts');
+
+function fakeDeps(over: Partial<GatekeeperDeps> = {}) {
+  const written = new Map<string, string>();
+  const opened: Command[] = [];
+  const logs: LogEntry[] = [];
+  let waited = 0;
+  let pruned = 0;
+  const deps: GatekeeperDeps = {
+    env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli' },
+    platform: 'win32',
+    wtPath: 'wt.exe',
+    random: () => '3f2a',
+    writeFile: (path, content) => { written.set(path, content); },
+    openTab: async (command) => { opened.push(command); },
+    waitFor: async () => { waited++; return { kind: 'answer', text: 'All good.' }; },
+    log: (entry) => { logs.push(entry); },
+    scriptsDir,
+    fileExists: () => true,
+    sessionName: () => 'parent-name',
+    profileReady: () => true,
+    prune: () => { pruned++; },
+    ...over,
+  };
+  return { deps, written, opened, logs, waited: () => waited, pruned: () => pruned };
+}
+
+const files = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'check-login-3f2a');
+const reasonOf = (output: unknown) =>
+  (output as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason;
+/** The claude arguments are inside the base64 PowerShell script, the last wt argument. */
+const scriptOf = (command: Command) => Buffer.from(command.args.at(-1) ?? '', 'base64').toString('utf16le');
+
+test('no screen: steps aside and logs why', async () => {
+  const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'sdk-ts' } });
+  assert.equal(await runGatekeeper(input(), f.deps), null);
+  assert.equal(f.opened.length, 0);
+  assert.equal(f.logs[0].decision, 'step-aside');
+});
+
+test('unreadable input and teammates: steps aside', async () => {
+  const f = fakeDeps();
+  assert.equal(await runGatekeeper('nope', f.deps), null);
+  assert.equal(await runGatekeeper(input({ team_name: 'core' }), f.deps), null);
+  assert.equal(f.opened.length, 0);
+});
+
+test('waiting request: opens a tab, writes the helper files, returns the answer as a denial', async () => {
+  const f = fakeDeps();
+  const output = await runGatekeeper(input(), f.deps);
+  assert.equal((output as { hookSpecificOutput: { permissionDecision: string } }).hookSpecificOutput.permissionDecision, 'deny');
+  assert.match(reasonOf(output), /check-login-3f2a/);
+  assert.ok(reasonOf(output).endsWith('All good.'));
+  assert.equal(f.opened.length, 1);
+  assert.deepEqual(f.opened[0].args.slice(0, 2), ['-w', 'va-b19329fd']);
+  assert.equal(f.written.get(files.task), 'Check the login page');
+  assert.equal(f.written.get(files.prompt), 'Check the login page');
+  assert.ok(f.written.has(files.settings));
+  assert.ok(f.written.has(files.rule));
+  assert.equal(f.written.has(files.deliver), false);
+  assert.equal(f.pruned(), 1);
+});
+
+test('settings file runs the catcher from the plugin scripts folder and lets the helper read its folder', async () => {
+  const f = fakeDeps();
+  await runGatekeeper(input(), f.deps);
+  const settings = JSON.parse(f.written.get(files.settings) ?? '');
+  assert.equal(settings.hooks.Stop[0].hooks[0].args[0], join(scriptsDir, 'catcher-hook.ts'));
+  assert.deepEqual(settings.env, { VA_HELPER_ID: 'check-login-3f2a', VA_ROOT: 'b19329fd-cedb-4440', VA_PARENT_SESSION: 'b19329fd-cedb-4440' });
+  assert.deepEqual(settings.permissions.additionalDirectories, [files.dir]);
+});
+
+test('a very long task goes in task.md and the prompt points at it', async () => {
+  const f = fakeDeps();
+  const long = 'x'.repeat(25_001);
+  await runGatekeeper(input({ prompt: long }), f.deps);
+  assert.equal(f.written.get(files.task), long);
+  assert.ok((f.written.get(files.prompt) ?? '').includes(files.task));
+});
+
+test('background request: returns at once and marks the answer for message delivery', async () => {
+  const f = fakeDeps();
+  const output = await runGatekeeper(input({ run_in_background: true }), f.deps);
+  assert.match(reasonOf(output), /will arrive as a message/);
+  assert.equal(f.waited(), 0);
+  assert.ok(f.written.has(files.deliver));
+});
+
+test('background request from a session with no messaging name: waits and returns the answer', async () => {
+  const f = fakeDeps({ sessionName: () => null });
+  const output = await runGatekeeper(input({ run_in_background: true }), f.deps);
+  assert.ok(reasonOf(output).endsWith('All good.'));
+  assert.equal(f.waited(), 1);
+  assert.equal(f.written.has(files.deliver), false);
+  assert.ok(f.logs.some((entry) => entry.decision === 'background-as-waiting'));
+});
+
+test('nested helper opens in the top-level window', async () => {
+  const f = fakeDeps({ env: { LOCALAPPDATA: 'C:\\L', CLAUDE_CODE_ENTRYPOINT: 'cli', VA_ROOT: 'aaaa1111-2222' } });
+  await runGatekeeper(input(), f.deps);
+  assert.deepEqual(f.opened[0].args.slice(0, 2), ['-w', 'va-aaaa1111']);
+});
+
+test('fork with a conversation record resumes it; without one runs plain', async () => {
+  const withRecord = fakeDeps();
+  await runGatekeeper(input({ subagent_type: 'fork' }), withRecord.deps);
+  assert.match(scriptOf(withRecord.opened[0]), /'--fork-session'/);
+  const without = fakeDeps({ fileExists: () => false });
+  await runGatekeeper(input({ subagent_type: 'fork' }), without.deps);
+  assert.doesNotMatch(scriptOf(without.opened[0]), /--fork-session|--resume/);
+});
+
+test('plugin loaded with --plugin-dir: helpers get the same flag', async () => {
+  const f = fakeDeps({ pluginDir: 'C:\\dev\\visible-agents' });
+  await runGatekeeper(input(), f.deps);
+  assert.match(scriptOf(f.opened[0]), /'--plugin-dir' 'C:\\dev\\visible-agents'/);
+});
+
+test('Terminal profile only just installed: the tab opens without --profile', async () => {
+  const ready = fakeDeps();
+  await runGatekeeper(input(), ready.deps);
+  assert.ok(ready.opened[0].args.includes(WT_PROFILE));
+  const fresh = fakeDeps({ profileReady: () => false });
+  await runGatekeeper(input(), fresh.deps);
+  assert.equal(fresh.opened[0].args.includes('--profile'), false);
+});
+
+test('pruning old helper folders failing does not matter', async () => {
+  const f = fakeDeps({ prune: () => { throw new Error('busy'); } });
+  assert.ok(reasonOf(await runGatekeeper(input(), f.deps)).endsWith('All good.'));
+});
+
+test('logging failing after the tab opened still returns the answer', async () => {
+  const f = fakeDeps({ log: () => { throw new Error('disk full'); } });
+  assert.ok(reasonOf(await runGatekeeper(input(), f.deps)).endsWith('All good.'));
+});
+
+test('tab will not open: hidden helper runs, with a warning', async () => {
+  const f = fakeDeps({ openTab: async () => { throw new Error('spawn wt.exe ENOENT'); } });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.deepEqual(output, { systemMessage: 'visible-agents: could not open a tab for this helper (spawn wt.exe ENOENT), so it runs hidden as usual.' });
+  assert.equal(f.logs.at(-1)?.decision, 'fallback');
+});
+
+test('tab never starts: marks it cancelled and the hidden helper runs, with a warning', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'never-started' }) });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.deepEqual(output, { systemMessage: 'visible-agents: could not open a tab for this helper (the tab did not start within 30 seconds), so it runs hidden as usual.' });
+  assert.ok(f.written.has(files.cancelled));
+});
+
+test('timeout: tells Claude the answer comes by message and marks it for delivery', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'timeout' }) });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.match(reasonOf(output), /60 minutes/);
+  assert.match(reasonOf(output), /will arrive as a message/);
+  assert.ok(f.written.has(files.deliver));
+});
+
+test('timeout with no messaging name: says the answer stays in the tab', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'timeout' }), sessionName: () => null });
+  assert.match(reasonOf(await runGatekeeper(input(), f.deps)), /will stay in that tab/);
+});
+
+test('waiting failing outright: treated as a timeout, never as the hidden helper', async () => {
+  const f = fakeDeps({ waitFor: async () => { throw new Error('EPERM'); } });
+  const output = await runGatekeeper(input(), f.deps);
+  assert.match(reasonOf(output), /still working/);
+});
+
+test('closed before answering: tells Claude', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'closed' }) });
+  assert.match(reasonOf(await runGatekeeper(input(), f.deps)), /closed before giving an answer/);
+});
