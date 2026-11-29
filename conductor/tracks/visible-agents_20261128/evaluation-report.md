@@ -187,3 +187,154 @@ There are 4 blocking issues. Two of them make spec requirement 7 and two accepta
 | R8 "NEEDS YOU" marker | Dropped per T1.7; README tells the user |
 | R9 Log every decision | Code and tests (delivery skips are not logged, N3) |
 | R10 Marketplace install | NEEDS USER (no repo, no LICENSE) |
+
+---
+
+# Execution Evaluation Report, round 2 (after fix cycle 1)
+
+**Track**: visible-agents_20261128
+**Evaluator**: loop-execution-evaluator (dispatcher)
+**Date**: 2026-11-28
+**Commit evaluated**: 37683fa (fixes 1e8b81a..8bf58b0 merged in d2848bd, then 7340f51 and c94e29d)
+
+## Evaluators dispatched
+
+| Evaluator | Reason | Verdict |
+|-----------|--------|---------|
+| eval-code-quality | Feature track; new guard, notifier, idle closer and hook code | FAIL (2 blocking) |
+| eval-business-logic | Answer delivery, guard, children counting and idle state | FAIL (2 blocking) |
+| eval-ui-ux | Not applicable | N/A |
+| eval-integration | Not applicable | N/A |
+
+## Structural checks
+
+- Tests: `node --test "test/**/*.test.ts"`: 186/186 pass.
+- Type check (the copy of tsc in multi-manager): 0 errors.
+- `claude plugin validate .`: passes with warnings. The plugin directory would refuse it for LICENSE_MISSING, and there is no icon. Both are parked for the user (T7.3).
+- `npm run check` was not run: ESLint is still not installed.
+- The record is kept in progress.md, as in round 1. It lists fix cycle 1 and the two orchestrator fixes made after it.
+- Scope alignment: YES. Business doc sync: NO.
+
+## Round-1 items
+
+| Item | Status |
+|---|---|
+| F1 background start not confirmed | FIXED. waitForStart, `cancelled` plus the fallback warning, and a late pid counts as started (gatekeeper.ts:164-174). |
+| F2 background close not reported | FIXED for a top-level parent, verified in a real tab. Caveats are R2-N4 and R2-N5. |
+| F3 children race | PARTIAL. The children marker is written after the start (fixed). A closed child wakes its parent helper (fixed in code, not run in a real tab). Interim reply with two children: still open (B2). |
+| F4 id collision | FIXED. 6 hex characters and up to 8 retries while the folder exists. |
+| F5 recycled pid | FIXED for the tab's own pid (start time plus exit.json, checked before the kill). c94e29d added a new gap when killing children (CQ1). |
+| N1, N2 | FIXED, except one small hole (R2-N1). |
+| N3, N4, N5 | PARTIAL, documented as known limits. N4 lacks the session-status check (R2-N6). |
+| N6, N8, N9, N11, N12, N14 | FIXED. |
+| N7, N10, N13, N15 | Recorded as known limits. |
+
+## Final verdict: FAIL
+
+4 blocking issues.
+
+## Blocking issues (fix list)
+
+### B1. A helper that leaves a background job running never answers, and nobody is told (R4, R7; regression from 7340f51)
+
+**Where:**
+- `src/catcher.ts:67` skips every Stop while `background_tasks` is non-empty.
+- The idle closer starts only once an answer is saved (`:71`).
+- The guard keeps looping while the tab is alive (`src/guard.ts:55`).
+
+**Scenario:** a helper starts a dev server, `tail -f` or a Monitor, then gives its final reply. answer.md is never written, so the tab never idle-closes and the guard waits forever. For a background request, the "will arrive as a message" never arrives. For a waiting request, Claude is told after 60 minutes that the answer will come by message, and then nothing comes.
+
+**Fix:**
+1. On a Stop skipped at :67, save the reply to `answer-pending.md` (write-then-rename). A later Stop with `background_tasks: []` saves answer.md as now and removes the pending file.
+2. Promote a pending reply after a quiet period, for example 5 minutes with no activity or transcript write. Do this in the guard (promote, write `delivered`, notify with the note "its background job was still running") and in the gatekeeper's wait loop.
+3. When the tab ends with only a pending reply, the guard sends that reply instead of "closed".
+4. Add to HELPER_RULE: stop background shells and monitors you started before your final reply, unless the task is to leave them running.
+5. Tests: pending saved then finalized; pending promoted after the quiet period; tab ends with only a pending reply.
+
+### B2. A parent helper can save an interim reply when two children finish close together (round-1 F3 scenario 1, still open)
+
+**Where:** `src/real-deps.ts:280` counts a child as done once `delivered` exists. That marker means the child sent its message, not that the parent has read it.
+
+**Scenario:**
+1. C1's message starts a turn in parent helper P.
+2. While P writes "got C1, waiting on C2", C2 sends its message and `delivered` is written.
+3. C2's message is held until P's turn ends.
+4. P's Stop sees both children delivered and saves "waiting on C2" as P's answer.
+
+This is the normal shape for an orchestrator helper that starts parallel workers. The real-tab runs had only one nested child. The mechanism is confirmed in the code; the timing is not confirmed in a real tab.
+
+**Fix:**
+1. In the catcher, treat a child as done only when its `delivered` or `closed` marker is older than the newest incoming (user-role) line in the parent's transcript (`transcript_path` from the Stop input).
+2. Add a unit test with fake marker times and a fake transcript.
+3. In a real tab, run a nested helper with two children that finish at the same moment, several times.
+
+### CQ1. The idle closer can kill unrelated processes through stale ParentProcessId values (from c94e29d)
+
+**Where:** `scripts/idle-watcher.ts:11-21, 43-56`.
+
+**Problem:** the closer kills, with `taskkill /T /F`, every process whose `ParentProcessId` equals the tab's pid. Windows does not clear ParentProcessId when a parent exits. A process left behind by an earlier owner of the same pid number therefore matches, even though the tab's own pid passed the start-time check. Its whole tree is ended.
+
+**Fix:**
+1. Query `ProcessId,CreationDate` and keep only children created at or after the wrapper's recorded start time (`readPidRecord(...).startTime`, FILETIME UTC).
+2. If the time cannot be read, fall back to killing only the wrapper pid, which has already been checked.
+3. Re-check `sameProcess()` right before the kill.
+4. Move the filter into src/idle.ts or src/real-deps.ts as a pure function, and test it (an older child is excluded).
+
+### CQ2. The unattended notifier inherits the parent's permission mode and reads text written by the helper
+
+**Where:**
+- `src/gatekeeper.ts:94`, `src/real-deps.ts:250`, `scripts/guard.ts`: the mode is passed through.
+- `src/guard.ts:106-110`: `--permission-mode <mode>`.
+- `src/guard.ts:91-103`: the helper's answer is inlined in the prompt.
+
+**Problem:** with a `bypassPermissions` (or `acceptEdits`) parent, a nobody-watching `claude -p` run gets every tool without asking. Its prompt contains the helper's answer, which can quote web pages, files or tool output (prompt injection). The allow list in notify-settings.json does not limit anything in bypass mode.
+
+**Fix:**
+1. Never pass the parent's mode.
+2. Run with `--permission-mode dontAsk` (or default), plus `--tools SendMessage,Read` or `--allowedTools`/`--disallowedTools` so that only SendMessage, ListAgents and a Read limited to the helper folder are possible.
+3. Check the exact flag names with `claude --help` first.
+4. Prefer the long-message file route for all text, so the answer is data to be read, not part of the prompt.
+5. Update the notifier-script test, which now asserts `--permission-mode 'acceptEdits'`.
+6. Update README:82 if a message is held because the modes differ: a held message is acceptable, while letting a nobody-watching run act with full permissions is not.
+
+## Non-blocking (fix if cheap; otherwise record as known limits)
+
+### Delivery and reporting
+
+- **R2-N1. The late-answer path can still deliver twice** (`catcher.ts:73`).
+  - Fix: ask only when `deliver` exists and `delivered` does not.
+- **R2-N2. delivered-hook does not read stdin, so any SendMessage after the ask counts as delivery** (`scripts/delivered-hook.ts`, `catcher.ts:91-96`).
+  - Fix: parse the PostToolUse input. Write `delivered` only when the recipient is the parent's name. Capture one real payload first to learn the field name.
+- **R2-N5. The guard notifies once, with no retry, and an exit code of 0 does not prove a send** (`guard.ts:30-44`).
+  - Fix: retry the name lookup and the notify up to 3 times. Add a PostToolUse SendMessage hook in notify-settings that writes `notify-sent`.
+
+### Guard and process checks
+
+- **R2-N3. guard.pid is written only after a PowerShell start-time lookup, 1 to 4 s after start** (`scripts/guard.ts:24`). A child that dies in that gap counts as done for its parent.
+  - Fix: write the bare pid first, or have `startGuard` write `child.pid`.
+- **R2-N4. A failed start-time lookup counts as "another process"** (`real-deps.ts:75-77, 95`). The result is a false "closed", a child counted as done, or an idle closer that stops watching.
+  - Fix: treat an unknown start time as the same process. In `waitingOnHelpers`, use the cheap alive check.
+
+### Tab lifecycle
+
+- **R2-N6. The idle closer can end a long tool call inside a follow-up that arrived by message** (`idle.ts:67-70`).
+  - Fix: require the session file's `status === 'idle'`, or add a PreToolUse hook that sets `busy`.
+- **R2-N7. A deliver-skipped answer waits for the next Stop.**
+  - Fix: retry `sessionName` once or twice, about 200 ms apart.
+- **R2-N8. Startup errors are hidden, because the tab script always exits 0** (`tab.ts:117`).
+  - Fix: put exit.json's `code` in `guardClosedMessage`.
+
+### Housekeeping
+
+- **R2-N9. Stale comments:** `catcher.ts:89` (the UserPromptSubmit comment sits above `recordDelivery`) and `paths.ts:53` (the `delivered` writer).
+
+## Not yet verified end to end
+
+- A nested child closing and waking its parent helper.
+- B1 with a background job that finishes by itself.
+- B2 with two children finishing at once.
+- The notifier after the CQ2 change.
+
+## Fix order
+
+CQ2, CQ1, B1, B2, then R2-N1, R2-N3, R2-N4, R2-N2, R2-N5. Record the rest as known limits if not fixed.

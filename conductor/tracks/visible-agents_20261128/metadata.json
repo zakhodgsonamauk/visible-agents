@@ -10,7 +10,7 @@
   "loop_state": {
     "current_step": "FIX",
     "step_status": "NOT_STARTED",
-    "fix_cycle_count": 1,
+    "fix_cycle_count": 2,
     "checkpoints": {
       "PLAN": {
         "status": "PASSED",
@@ -24,6 +24,44 @@
         "condition": "record hook time-limit result before closing T3.1"
       },
       "EVALUATE_EXECUTION": {
+        "status": "FAILED",
+        "round": 2,
+        "started_at": "2026-11-28T23:53:39.460Z",
+        "agent": "loop-execution-evaluator",
+        "completed_at": "2026-11-29T00:01:16.669Z",
+        "verdict": "FAIL",
+        "report": "conductor/tracks/visible-agents_20261128/evaluation-report.md (round 2 section)",
+        "evaluators_run": [
+          {
+            "evaluator": "eval-code-quality",
+            "verdict": "FAIL",
+            "issues": [
+              "idle closer kills children by stale ParentProcessId",
+              "notifier inherits parent permission mode with helper text in its prompt"
+            ]
+          },
+          {
+            "evaluator": "eval-business-logic",
+            "verdict": "FAIL",
+            "issues": [
+              "background_tasks skip: answer never saved, nobody told",
+              "two children finishing together: interim reply saved as parent answer"
+            ]
+          }
+        ],
+        "failure_items": [
+          "CQ2 notifier: never pass the parent permission mode; restrict its tools",
+          "CQ1 idle closer: kill only children created after the wrapper started",
+          "B1 save a pending answer while background jobs run; promote it after a quiet period",
+          "B2 a child counts as done only if its marker is older than the parent helper newest incoming message"
+        ],
+        "business_sync_required": false
+      },
+      "FIX": {
+        "status": "NOT_STARTED",
+        "cycle": 2
+      },
+      "EVALUATE_EXECUTION_ROUND_1": {
         "status": "FAILED",
         "started_at": "2026-11-28T23:20:48.276Z",
         "agent": "loop-execution-evaluator",
@@ -57,12 +95,8 @@
           "F5 check exit.json and process start time before taskkill / in waitingOnHelpers"
         ],
         "business_sync_required": false
-      },
-      "FIX": {
-        "status": "NOT_STARTED",
-        "cycle": 1
       }
     },
-    "step_started_at": "2026-11-28T23:20:48.276Z"
+    "step_started_at": "2026-11-28T23:53:39.460Z"
   }
 }
