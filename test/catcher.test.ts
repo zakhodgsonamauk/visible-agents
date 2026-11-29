@@ -224,3 +224,27 @@ test('evaluation R2-N1: an answer the waiting gatekeeper already returned (deliv
   assert.equal(f.written.get(files.answer), 'The sum is 42.');
   assert.equal(f.written.has(files.deliveryAsked), false);
 });
+
+test('evaluation R2-N2: a send counts as delivery only when it went to the starting session\'s current name', () => {
+  const to = (recipient: unknown) => ({ tool_name: 'SendMessage', tool_input: { to: recipient, message: 'x' } });
+  const right = fake([files.deliveryAsked]);
+  recordDelivery(env, right.deps, to('va-scratch-10'));
+  assert.ok(right.written.has(files.delivered));
+  const wrong = fake([files.deliveryAsked]);
+  recordDelivery(env, wrong.deps, to('some-other-session'));
+  assert.equal(wrong.written.has(files.delivered), false);
+  const recipientField = fake([files.deliveryAsked]);
+  recordDelivery(env, recipientField.deps, { tool_input: { recipient: 'some-other-session' } });
+  assert.equal(recipientField.written.has(files.delivered), false, 'the "recipient" field is read too');
+});
+
+test('evaluation R2-N2: when the recipient cannot be checked, a send still counts (as before)', () => {
+  for (const input of [undefined, {}, { tool_input: {} }, { tool_input: { to: 'uds:\\.\pipe\LOCAL\cc-msg-1' } }]) {
+    const f = fake([files.deliveryAsked]);
+    recordDelivery(env, f.deps, input);
+    assert.ok(f.written.has(files.delivered), JSON.stringify(input));
+  }
+  const noName = fake([files.deliveryAsked], { sessionName: () => null });
+  recordDelivery(env, noName.deps, { tool_input: { to: 'anyone' } });
+  assert.ok(noName.written.has(files.delivered), 'the starting session\'s name is unknown');
+});

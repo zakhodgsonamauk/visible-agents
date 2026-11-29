@@ -1,5 +1,5 @@
 import { helperFiles, type Env } from './paths.ts';
-import { str } from './util.ts';
+import { isRecord, str } from './util.ts';
 
 export interface StopInput {
   transcript_path?: string;
@@ -99,15 +99,33 @@ function askDelivery(id: string, env: Env, deps: CatcherDeps, answerFile?: strin
   return { decision: 'block', reason: deliverInstruction(parentName, answerFile) };
 }
 
-/** UserPromptSubmit hook in a helper: the person typed something, so it is busy and the idle clock restarts. */
-/** PostToolUse hook on SendMessage in a helper: once asked to deliver, an actual send marks the answer delivered. */
-export function recordDelivery(env: Env, deps: Pick<CatcherDeps, 'exists' | 'writeAtomic'>): void {
+/** The recipient named in a SendMessage call (`to`, as in real transcripts, or `recipient`), or undefined. */
+function sendRecipient(input: unknown): string | undefined {
+  if (!isRecord(input) || !isRecord(input.tool_input)) return undefined;
+  return str(input.tool_input.to) ?? str(input.tool_input.recipient);
+}
+
+/**
+ * PostToolUse hook on SendMessage in a helper: once asked to deliver, a send to the starting session marks the
+ * answer delivered. A send to another session name does not (evaluation R2-N2). When the recipient cannot be
+ * checked (no field, an address instead of a name, or no current name for the starting session), a send counts,
+ * as before: a missed marker only means the guard sends the answer again when the tab ends.
+ */
+export function recordDelivery(env: Env, deps: Pick<CatcherDeps, 'exists' | 'writeAtomic' | 'sessionName'>, input?: unknown): void {
   const id = helperIdOf(env);
   if (id === null) return;
   const files = helperFiles(env, id);
-  if (deps.exists(files.deliveryAsked)) deps.writeAtomic(files.delivered, '');
+  if (!deps.exists(files.deliveryAsked)) return;
+  const recipient = sendRecipient(input);
+  if (recipient !== undefined && !recipient.includes(':')) {
+    const parent = str(env.VA_PARENT_SESSION);
+    const parentName = parent === undefined ? null : deps.sessionName(parent);
+    if (parentName !== null && parentName !== recipient) return;
+  }
+  deps.writeAtomic(files.delivered, '');
 }
 
+/** UserPromptSubmit hook in a helper: the person typed something, so it is busy and the idle clock restarts. */
 export function recordActivity(env: Env, deps: Pick<CatcherDeps, 'writeAtomic' | 'now'>): void {
   const id = helperIdOf(env);
   if (id === null) return;
