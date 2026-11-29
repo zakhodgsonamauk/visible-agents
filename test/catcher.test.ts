@@ -217,3 +217,10 @@ test('evaluation B2: the parent\'s transcript is passed to the children check, a
   assert.equal(f.written.get(files.answerPending), 'got C1, waiting on C2', 'kept, in case the last message never comes');
   assert.equal(f.written.has(files.deliveryAsked), false);
 });
+
+test('evaluation R2-N1: an answer the waiting gatekeeper already returned (delivered written) is not asked for again', () => {
+  const f = fake([files.deliver, files.delivered]);
+  assert.equal(runCatcher({ last_assistant_message: 'The sum is 42.' }, env, f.deps), null);
+  assert.equal(f.written.get(files.answer), 'The sum is 42.');
+  assert.equal(f.written.has(files.deliveryAsked), false);
+});

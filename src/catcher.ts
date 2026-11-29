@@ -82,7 +82,8 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
   if (deps.exists(files.answerPending)) deps.remove(files.answerPending);
   deps.startIdleWatcher(id);
 
-  return deps.exists(files.deliver) ? askDelivery(id, env, deps) : null;
+  // Not when the waiting gatekeeper saw this answer at its time limit and returned it itself (evaluation R2-N1).
+  return deps.exists(files.deliver) && !deps.exists(files.delivered) ? askDelivery(id, env, deps) : null;
 }
 
 /** Blocks the Stop once with the delivery instruction. The delivery-asked marker, not stop_hook_active, prevents a loop. */
