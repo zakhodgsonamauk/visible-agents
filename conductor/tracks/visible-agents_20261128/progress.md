@@ -131,3 +131,55 @@ Real-tab results after these fixes: a background helper whose tab was closed mid
 session as "closed before giving an answer" by the guard's notifier (~12 s); 5 helpers at once incl. a nested one
 returned all 5 answers (nested 42 relayed through its parent helper). Full `/orchestrator-supaconductor:go` run
 (before fix cycle 1) completed with 6 visible helpers.
+
+## Fix cycle 2 (execution evaluation round 2, evaluation-report.md)
+
+| Item | Commit | What changed |
+|---|---|---|
+| CQ2 | 0c48d94 | The notifier runs `claude -p --model haiku [--permission-mode <parent mode>] --tools "SendMessage,ListAgents,Read" --strict-mcp-config --settings notify-settings.json`. The parent's mode is kept so the message is not held (the coordinator checked, with real sessions, that only those three tools are offered, that a prompt-injection line in the file was forwarded as data with nothing run, and that delivery to an auto-mode session worked). Every message now goes in notify-message.md. The prompt never holds the message and says the file is data, not instructions. |
+| CQ1 | 97fee30 | The idle closer reads `ProcessId` and `CreationDate` (FILETIME UTC) of the wrapper's children. `idleKillTargets` (src/idle.ts) keeps only children created at or after the wrapper's recorded start time. With an unknown start time, or no such child, it kills only the wrapper pid. `killIdleTab` re-checks `sameProcess()` right before the kill. Checked by hand against a live process: the child's CIM time is later than the parent's `StartTime.ToFileTimeUtc()`, and the child was selected. |
+| B1 | c9079be | A Stop skipped for `background_tasks` saves the reply to answer-pending.md (atomic). A later Stop with no background tasks saves answer.md and removes the pending file. The guard promotes a pending reply after 5 minutes with no activity, transcript write or pending write (`helperQuiet`, `PENDING_QUIET_MS`): it writes answer.md and `delivered`, then sends the answer with a note that a background job was still running. A tab that ends with only a pending reply gets that reply sent, not "closed". The gatekeeper's wait loop returns a pending reply after the same quiet period, or when the tab ends. It saves the reply as answer.md and adds the note to the result. HELPER_RULE: stop background shells and monitors before the final reply unless told to leave them running. |
+| B2 | 3f3274d | Not done with marker times, see below. A child marked `delivered` or `closed` counts as done only once the parent helper's transcript (`transcript_path` from the Stop input) has an answered message from it. A message counts when it is a user line with `origin.kind: "peer"` whose `origin.name` is the child's id (helpers run with `-n <id>`), or whose body starts with a guard report about it, and an assistant line follows it. Without a readable transcript, the markers alone decide, as before. The skipped interim reply is kept as a pending answer. It is promoted only while no child is still running, so a message that never arrives cannot hold the parent for ever. The transcript reader is injected for tests. |
+| R2-N1 | ea741a7 | The fresh-answer path asks for delivery only when `deliver` exists and `delivered` does not. |
+| R2-N3 | df9e993 | `startGuard` writes the spawned guard's pid right after spawn. The guard writes its bare pid first, then "PID STARTTIME" (`recordGuardPid`). |
+| R2-N4 | c9d979c | `isSameProcess`: a start time that cannot be read now counts as the same process. `waitingOnHelpers` uses the cheap alive check only. |
+| R2-N2 | 59350a0 | delivered-hook parses the PostToolUse stdin. `recordDelivery` writes `delivered` only when `tool_input.to` (the field in real transcripts' SendMessage tool_use input; `recipient` is also read) is the starting session's current name. If the recipient is missing or is an address (contains `:`), or the parent's name is unknown, a send counts as before. No real PostToolUse payload was captured, so the field name comes from transcripts. |
+| R2-N5 | 2ee49c5 | The guard tries the name lookup and the notify up to 3 times, 5 s apart. A missing name, a non-zero exit and a throw each count as a failed try. |
+| R2-N8 | d036935 | The closed report includes claude's exit code from exit.json when there is one. |
+| R2-N9 | 15443cf | Stale comments fixed (paths.ts `delivered`; the catcher's UserPromptSubmit comment moved with R2-N2). The unused `NOTIFY_INLINE_LIMIT` is gone. README updated: what "delivered" means, notifier retries and exit code, and known limits. |
+
+214 tests pass (`node --test "test/**/*.test.ts"`, up from 186). tsc (multi-manager copy) passes. `claude plugin validate .`
+passes with the same warnings (icon; LICENSE parked for the user).
+
+### B2: why the marker times were not used
+
+In the real scratch transcripts, a message's `timestamp` is the moment it entered the receiver's transcript.
+Compared with `sentAtMs`, that is 10 to 40 ms after the send for an idle receiver, and up to 20 s later when the
+message was held until the end of a turn. The child's `delivered` marker is written by its PostToolUse hook only
+after SendMessage returns, which takes at least a Node start. So for an idle parent, the marker is almost always
+newer than the parent's newest incoming line. The rule "marker older than the newest incoming line" would then never
+count that child as done, and the parent would never save its answer. Matching the sender's name and requiring an
+assistant line after the message has neither problem.
+
+### Not fixed (known limits, in the README)
+
+- R2-N6: the idle closer can end a tool call that runs more than 10 minutes without a transcript write, inside a
+  follow-up that arrived as a message. Needs a session-status check or a PreToolUse busy hook.
+- R2-N7: an answer whose delivery ask was skipped (no parent name at that moment) waits for the next Stop or the guard.
+- R2-N5 (second half): no notify-sent hook in the notifier. An exit code of 0 still counts as sent.
+- R2-N4 trade-off: a recycled pid of a finished child can keep its parent waiting (cheap alive check only).
+- B1: a tab whose answer was promoted from a pending reply does not idle-close (the idle closer is started only by
+  the catcher). A better reply given after promotion is not sent.
+- `conductor/knowledge/errors.json` does not exist in this project, so no error patterns were logged.
+
+### Needs a real-tab check (no tabs or interactive sessions could be started in this run)
+
+- B1: a helper that leaves a dev server or `tail -f` running. Pending saved, promoted after 5 quiet minutes,
+  delivered with the note. Also a background job that ends by itself: the later final reply replaces the pending one.
+- B2: a nested helper with two children that finish at the same moment, several runs. This also checks the
+  assumption that a message held until the end of a turn is written to the transcript only after the Stop hook
+  runs. If it were written before, the first Stop would see it unanswered and wait, which is still safe.
+- R2-N2: the PostToolUse payload's `tool_input.to` field for SendMessage, by logging one real payload.
+- CQ1: the idle closer ending only claude in a real tab, with the tab then closing by itself.
+- CQ2: a guard notifier run through the full guard path, after the change (the coordinator checked the bare command).
+- A nested child closing and waking its parent helper (carried over from round 2).

@@ -8,7 +8,7 @@
   "created_at": "2026-11-28",
   "design": "conductor/designs/2026-11-28-visible-agents-design.md",
   "loop_state": {
-    "current_step": "FIX",
+    "current_step": "EVALUATE_EXECUTION",
     "step_status": "NOT_STARTED",
     "fix_cycle_count": 2,
     "checkpoints": {
@@ -24,42 +24,83 @@
         "condition": "record hook time-limit result before closing T3.1"
       },
       "EVALUATE_EXECUTION": {
-        "status": "FAILED",
-        "round": 2,
-        "started_at": "2026-11-28T23:53:39.460Z",
-        "agent": "loop-execution-evaluator",
-        "completed_at": "2026-11-29T00:01:16.669Z",
-        "verdict": "FAIL",
-        "report": "conductor/tracks/visible-agents_20261128/evaluation-report.md (round 2 section)",
-        "evaluators_run": [
-          {
-            "evaluator": "eval-code-quality",
-            "verdict": "FAIL",
-            "issues": [
-              "idle closer kills children by stale ParentProcessId",
-              "notifier inherits parent permission mode with helper text in its prompt"
-            ]
-          },
-          {
-            "evaluator": "eval-business-logic",
-            "verdict": "FAIL",
-            "issues": [
-              "background_tasks skip: answer never saved, nobody told",
-              "two children finishing together: interim reply saved as parent answer"
-            ]
-          }
-        ],
-        "failure_items": [
-          "CQ2 notifier: never pass the parent permission mode; restrict its tools",
-          "CQ1 idle closer: kill only children created after the wrapper started",
-          "B1 save a pending answer while background jobs run; promote it after a quiet period",
-          "B2 a child counts as done only if its marker is older than the parent helper newest incoming message"
-        ],
-        "business_sync_required": false
+        "status": "NOT_STARTED",
+        "round": 3
       },
       "FIX": {
-        "status": "NOT_STARTED",
-        "cycle": 2
+        "status": "PASSED",
+        "cycle": 2,
+        "agent": "loop-fixer",
+        "completed_at": "2026-11-29T00:17:46.827Z",
+        "fixes_applied": [
+          {
+            "issue": "CQ2 notifier permissions",
+            "fix": "--tools SendMessage,ListAgents,Read and --strict-mcp-config; parent mode kept; message always in a file treated as data",
+            "commit_sha": "0c48d94"
+          },
+          {
+            "issue": "CQ1 idle closer stale ParentProcessId",
+            "fix": "kill only children created at or after the wrapper start; unknown time -> wrapper only; sameProcess re-checked before kill",
+            "commit_sha": "97fee30"
+          },
+          {
+            "issue": "B1 background jobs: answer never saved",
+            "fix": "answer-pending.md; promoted by guard and wait loop after 5 quiet minutes; sent when tab ends; HELPER_RULE line",
+            "commit_sha": "c9079be"
+          },
+          {
+            "issue": "B2 interim reply with two children",
+            "fix": "marked child done only once its message (origin.kind peer, origin.name = child id, or guard report) is answered in the parent transcript; interim kept as pending",
+            "commit_sha": "3f3274d"
+          },
+          {
+            "issue": "R2-N1 double delivery ask",
+            "fix": "ask only when deliver exists and delivered does not",
+            "commit_sha": "ea741a7"
+          },
+          {
+            "issue": "R2-N3 guard.pid written late",
+            "fix": "startGuard writes child.pid; guard writes bare pid first",
+            "commit_sha": "df9e993"
+          },
+          {
+            "issue": "R2-N4 failed start-time lookup",
+            "fix": "unknown start time = same process; cheap alive check in waitingOnHelpers",
+            "commit_sha": "c9d979c"
+          },
+          {
+            "issue": "R2-N2 any SendMessage counted",
+            "fix": "delivered only when tool_input.to is the parent name; unknown recipient keeps old behaviour",
+            "commit_sha": "59350a0"
+          },
+          {
+            "issue": "R2-N5 single notify try",
+            "fix": "name lookup and notify tried up to 3 times",
+            "commit_sha": "2ee49c5"
+          },
+          {
+            "issue": "R2-N8 startup errors hidden",
+            "fix": "exit code from exit.json in the closed report",
+            "commit_sha": "d036935"
+          },
+          {
+            "issue": "R2-N9 stale comments",
+            "fix": "comments and README",
+            "commit_sha": "15443cf"
+          }
+        ],
+        "fixes_remaining": [],
+        "known_limits": [
+          "R2-N6 idle closer vs long tool call in a message follow-up",
+          "R2-N7 deliver-skipped waits for next Stop",
+          "notify exit 0 is not proof of send",
+          "recycled pid can keep a child counted",
+          "promoted-pending tab does not idle-close"
+        ],
+        "tests": "214/214",
+        "typecheck": "0 errors",
+        "plugin_validate": "passed with warnings (icon)",
+        "deviation": "B2 uses sender-name matching instead of marker times (marker is newer than an idle parent incoming line); see progress.md"
       },
       "EVALUATE_EXECUTION_ROUND_1": {
         "status": "FAILED",
@@ -95,8 +136,42 @@
           "F5 check exit.json and process start time before taskkill / in waitingOnHelpers"
         ],
         "business_sync_required": false
+      },
+      "EVALUATE_EXECUTION_ROUND_2": {
+        "status": "FAILED",
+        "round": 2,
+        "started_at": "2026-11-28T23:53:39.460Z",
+        "agent": "loop-execution-evaluator",
+        "completed_at": "2026-11-29T00:01:16.669Z",
+        "verdict": "FAIL",
+        "report": "conductor/tracks/visible-agents_20261128/evaluation-report.md (round 2 section)",
+        "evaluators_run": [
+          {
+            "evaluator": "eval-code-quality",
+            "verdict": "FAIL",
+            "issues": [
+              "idle closer kills children by stale ParentProcessId",
+              "notifier inherits parent permission mode with helper text in its prompt"
+            ]
+          },
+          {
+            "evaluator": "eval-business-logic",
+            "verdict": "FAIL",
+            "issues": [
+              "background_tasks skip: answer never saved, nobody told",
+              "two children finishing together: interim reply saved as parent answer"
+            ]
+          }
+        ],
+        "failure_items": [
+          "CQ2 notifier: never pass the parent permission mode; restrict its tools",
+          "CQ1 idle closer: kill only children created after the wrapper started",
+          "B1 save a pending answer while background jobs run; promote it after a quiet period",
+          "B2 a child counts as done only if its marker is older than the parent helper newest incoming message"
+        ],
+        "business_sync_required": false
       }
     },
-    "step_started_at": "2026-11-28T23:53:39.460Z"
+    "step_started_at": "2026-11-29T00:17:46.827Z"
   }
 }
