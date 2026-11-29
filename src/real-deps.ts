@@ -47,6 +47,14 @@ export function parsePidRecord(text: string | null): PidRecord | null {
   return { pid, startTime: second !== undefined && /^\d+$/.test(second) ? second : null };
 }
 
+/** Reads "PID FILETIME" lines (child processes and their creation times); a line without a time has `created: null`. */
+export function parseChildProcesses(text: string): { pid: number; created: string | null }[] {
+  return text.split(/\r?\n/).flatMap((line) => {
+    const record = parsePidRecord(line);
+    return record === null ? [] : [{ pid: record.pid, created: record.startTime }];
+  });
+}
+
 export function readPidRecord(path: string): PidRecord | null {
   return parsePidRecord(readOrNull(path));
 }

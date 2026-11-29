@@ -68,3 +68,36 @@ export function shouldClose(activity: Activity | null, now: number, lastWrite: n
   if (activity === null || activity.busy) return false;
   return now - Math.max(activity.at, lastWrite ?? 0) >= idleMs;
 }
+
+/**
+ * What the idle closer ends: the children of the tab's PowerShell that it started (claude and its children),
+ * so the tab script records the exit and closes the tab itself. Windows keeps a dead parent's pid in
+ * ParentProcessId, so a child created before the tab started belongs to an earlier owner of that pid and is left
+ * alone (evaluation CQ1). With no start time, or no child left, only the tab process itself (already checked).
+ */
+export function idleKillTargets(tab: { pid: number; startTime: string | null }, children: { pid: number; created: string | null }[]): number[] {
+  if (tab.startTime === null) return [tab.pid];
+  const started = BigInt(tab.startTime);
+  const own = children.filter((child) => child.created !== null && /^\d+$/.test(child.created) && BigInt(child.created) >= started).map((child) => child.pid);
+  return own.length > 0 ? own : [tab.pid];
+}
+
+export interface IdleKillDeps {
+  record: () => { pid: number; startTime: string | null } | null;
+  /** Child processes of a pid, with their creation times (one PowerShell run). */
+  children: (pid: number) => { pid: number; created: string | null }[];
+  /** Full check that the recorded pid is still the tab's process. */
+  sameProcess: (record: { pid: number; startTime: string | null }) => boolean;
+  /** Ends a process tree. */
+  taskkill: (pid: number) => void;
+}
+
+/** Ends an idle tab's own processes. Re-checks the tab process right before the kill; false when nothing was killed. */
+export function killIdleTab(deps: IdleKillDeps): boolean {
+  const record = deps.record();
+  if (record === null) return false;
+  const targets = idleKillTargets(record, deps.children(record.pid));
+  if (!deps.sameProcess(record)) return false;
+  for (const pid of targets) deps.taskkill(pid);
+  return true;
+}

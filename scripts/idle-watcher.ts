@@ -3,18 +3,18 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { parseActivity, runIdleWatcher } from '../src/idle.ts';
+import { killIdleTab, parseActivity, runIdleWatcher } from '../src/idle.ts';
 import { helperFiles } from '../src/paths.ts';
-import { appendLog, isAlive, isSameProcess, lastWriteMs, readOrNull, readPidRecord, waitingOnHelpers } from '../src/real-deps.ts';
+import { appendLog, isAlive, isSameProcess, lastWriteMs, parseChildProcesses, readOrNull, readPidRecord, waitingOnHelpers } from '../src/real-deps.ts';
 
-/** Process ids whose parent is `pid` (one PowerShell run, only at kill time). */
-function childProcessIds(pid: number): number[] {
+/** Processes whose parent is `pid`, with their creation times as Windows file times (one PowerShell run, only at kill time). */
+function childProcesses(pid: number): { pid: number; created: string | null }[] {
   try {
-    const out = execFileSync('powershell', ['-NoProfile', '-Command', `(Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}').ProcessId`], {
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    return out.split(/\s+/).map((text) => Number.parseInt(text, 10)).filter((n) => Number.isInteger(n) && n > 0);
+    const out = execFileSync('powershell', [
+      '-NoProfile', '-NonInteractive', '-Command',
+      `Get-CimInstance Win32_Process -Filter 'ParentProcessId=${pid}' | ForEach-Object { "$($_.ProcessId) $(if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() })" }`,
+    ], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, timeout: 15_000 });
+    return parseChildProcesses(out);
   } catch {
     return [];
   }
@@ -40,20 +40,21 @@ if (id !== undefined && id !== '') {
     activity: () => parseActivity(readOrNull(files.activity)),
     lastWrite: lastWriteMs,
     waitingOnHelpers: () => pending(id),
+    // Ends what the tab's PowerShell started (claude and its children), not the PowerShell itself: it then records
+    // the exit and ends with code 0, which closes the tab under any Terminal profile (evaluation CQ1 for the filter).
     kill: () => {
-      const r = record();
-      if (r === null) return;
-      // End what the tab's PowerShell started (claude and its children), not the PowerShell itself: it then records
-      // the exit and ends with code 0, which closes the tab under any Terminal profile. Fall back to the whole tab.
-      const children = childProcessIds(r.pid);
-      const targets = children.length > 0 ? children : [r.pid];
-      for (const pid of targets) {
-        try {
-          execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
-        } catch {
-          // already gone
-        }
-      }
+      killIdleTab({
+        record,
+        children: childProcesses,
+        sameProcess: (r) => isSameProcess(r),
+        taskkill: (pid) => {
+          try {
+            execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true });
+          } catch {
+            // already gone
+          }
+        },
+      });
     },
   });
   try {

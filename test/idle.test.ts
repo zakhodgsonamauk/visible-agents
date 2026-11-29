@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IDLE_MS, parseActivity, runIdleWatcher, shouldClose, type IdleWatcherDeps } from '../src/idle.ts';
+import { IDLE_MS, idleKillTargets, killIdleTab, parseActivity, runIdleWatcher, shouldClose, type IdleWatcherDeps } from '../src/idle.ts';
 
 test('closes when idle for 10 minutes', () => {
   assert.equal(shouldClose({ busy: false, at: 0 }, IDLE_MS), true);
@@ -94,4 +94,36 @@ test('idle watcher: keeps the tab open while a helper it started is still workin
   w.deps.waitingOnHelpers = () => w.time() < IDLE_MS * 2;
   assert.equal(await runIdleWatcher(w.deps), 'closed');
   assert.deepEqual(w.killed, [IDLE_MS * 2]);
+});
+
+// Evaluation CQ1: Windows keeps a dead parent's pid in ParentProcessId, so a process left by an earlier owner of
+// the tab's pid number would match. Only children created at or after the tab started are the tab's own.
+test('idle kill targets: children created before the tab started are not the tab\'s', () => {
+  const record = { pid: 100, startTime: '133000000000000000' };
+  const children = [
+    { pid: 201, created: '132999999999999999' },
+    { pid: 202, created: '133000000000000000' },
+    { pid: 203, created: '133000000000500000' },
+  ];
+  assert.deepEqual(idleKillTargets(record, children), [202, 203]);
+});
+
+test('idle kill targets: unknown start times fall back to the tab process itself', () => {
+  assert.deepEqual(idleKillTargets({ pid: 100, startTime: null }, [{ pid: 201, created: '133000000000500000' }]), [100]);
+  assert.deepEqual(idleKillTargets({ pid: 100, startTime: '133000000000000000' }, [{ pid: 201, created: null }]), [100], 'a child with no creation time is skipped');
+  assert.deepEqual(idleKillTargets({ pid: 100, startTime: '133000000000000000' }, []), [100]);
+  assert.deepEqual(idleKillTargets({ pid: 100, startTime: '133000000000000000' }, [{ pid: 201, created: '1' }]), [100], 'only older children: the tab itself');
+});
+
+test('idle kill: re-checks the tab process right before killing, and kills only the filtered targets', () => {
+  const killed: number[] = [];
+  const record = { pid: 100, startTime: '133000000000000000' };
+  const children = () => [{ pid: 201, created: '1' }, { pid: 202, created: '133000000000000001' }];
+  assert.equal(killIdleTab({ record: () => record, children, sameProcess: () => true, taskkill: (pid) => { killed.push(pid); } }), true);
+  assert.deepEqual(killed, [202]);
+  killed.length = 0;
+  assert.equal(killIdleTab({ record: () => record, children, sameProcess: () => false, taskkill: (pid) => { killed.push(pid); } }), false);
+  assert.equal(killed.length, 0);
+  assert.equal(killIdleTab({ record: () => null, children, sameProcess: () => true, taskkill: (pid) => { killed.push(pid); } }), false);
+  assert.equal(killed.length, 0);
 });

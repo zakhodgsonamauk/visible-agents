@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  appendLog, isSameProcess, lastWriteMs, launchEnv, notifierEnv, parsePidRecord, processStartTime, profileReady, pruneHelpers, readOrNull,
+  appendLog, isSameProcess, lastWriteMs, launchEnv, notifierEnv, parseChildProcesses, parsePidRecord, processStartTime, profileReady, pruneHelpers, readOrNull,
   readPid, readPidRecord, sessionNameOf, waitingOnHelpers, wrapperGoneCheck, writeAtomic, writeFileMkdir,
 } from '../src/real-deps.ts';
 import { dataDir, helperFiles, logPath } from '../src/paths.ts';
@@ -193,4 +193,13 @@ test('a gone child still counts while its guard is running: the guard will repor
   assert.equal(waitingOnHelpers(env, check)('outer'), true);
   writeFileMkdir(helperFiles(env, 'dead').guardPid, '500 2');
   assert.equal(waitingOnHelpers(env, check)('outer'), false, 'a recycled guard pid is not a guard');
+});
+
+test('child process list: "PID FILETIME" lines; a missing creation time is null, junk is skipped (evaluation CQ1)', () => {
+  assert.deepEqual(parseChildProcesses('201 133000000000000000\r\n202 \r\n\r\nx 5\r\n203\n'), [
+    { pid: 201, created: '133000000000000000' },
+    { pid: 202, created: null },
+    { pid: 203, created: null },
+  ]);
+  assert.deepEqual(parseChildProcesses(''), []);
 });
