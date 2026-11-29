@@ -211,8 +211,8 @@ test('no pending answer: nothing to remove', () => {
 test('evaluation B2: the parent\'s transcript is passed to the children check, and an interim reply is kept as pending', () => {
   const seen: (string | undefined)[] = [];
   const f = fake([files.deliver], { waitingOnHelpers: (_id, transcript) => { seen.push(transcript); return true; } });
-  assert.equal(runCatcher({ last_assistant_message: 'got C1, waiting on C2', transcript_path: 'C:\p.jsonl' }, env, f.deps), null);
-  assert.deepEqual(seen, ['C:\p.jsonl']);
+  assert.equal(runCatcher({ last_assistant_message: 'got C1, waiting on C2', transcript_path: 'C:\\p.jsonl' }, env, f.deps), null);
+  assert.deepEqual(seen, ['C:\\p.jsonl']);
   assert.equal(f.written.has(files.answer), false);
   assert.equal(f.written.get(files.answerPending), 'got C1, waiting on C2', 'kept, in case the last message never comes');
   assert.equal(f.written.has(files.deliveryAsked), false);
@@ -239,7 +239,7 @@ test('evaluation R2-N2: a send counts as delivery only when it went to the start
 });
 
 test('evaluation R2-N2: when the recipient cannot be checked, a send still counts (as before)', () => {
-  for (const input of [undefined, {}, { tool_input: {} }, { tool_input: { to: 'uds:\\.\pipe\LOCAL\cc-msg-1' } }]) {
+  for (const input of [undefined, {}, { tool_input: {} }, { tool_input: { to: 'uds:\\\\.\\pipe\\LOCAL\\cc-msg-1' } }]) {
     const f = fake([files.deliveryAsked]);
     recordDelivery(env, f.deps, input);
     assert.ok(f.written.has(files.delivered), JSON.stringify(input));

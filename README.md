@@ -131,3 +131,9 @@ The plugin steps aside, and the helper runs hidden exactly as before, when:
   a conversation record. Otherwise it starts as a plain helper.
 - **Very long tasks.** Tasks over about 25 000 characters (quotes and backslashes count twice) are passed to the
   helper through a file, which it reads first.
+
+## Licence
+
+MIT, with one added condition: if you publicly share this plugin or a version you changed, credit the original
+author, Zak Hodgson, with a link to https://github.com/zakhodgsonamauk/visible-agents in your README or similar
+documentation. See [LICENSE](LICENSE).
