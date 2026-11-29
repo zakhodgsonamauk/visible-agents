@@ -52,7 +52,11 @@ export interface HelperFiles {
   children: string;
   /** Written by the catcher when it asks the helper to send its answer as a message. */
   deliveryAsked: string;
-  /** Written once a message answer has gone out (on the Stop after the delivery turn, or by the guard). */
+  /**
+   * Written once a message answer has gone out: by the PostToolUse hook on a SendMessage to the starting session
+   * after delivery was asked (scripts/delivered-hook.ts), by the waiting gatekeeper when it returned the answer
+   * itself at its time limit, or by the guard.
+   */
   delivered: string;
   /** Written by the guard when a message helper ended without an answer. */
   closed: string;

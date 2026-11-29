@@ -94,9 +94,21 @@ The plugin steps aside, and the helper runs hidden exactly as before, when:
   the hook's 3700-second limit: checked past 10 minutes, the full hour not yet confirmed.
 - **Reports of a closed helper.** The starting session must still have a session name for the watcher to reach
   it; otherwise the event is only logged. If you close a helper's tab while it is sending its answer, the answer
-  can arrive twice. The watcher checks every 5 seconds, so a report can take about 15 seconds to arrive.
-- **"Delivered" is assumed.** A helper asked to send its answer is counted as having sent it when that turn ends.
-  If Claude in the helper skipped the send, nothing resends it.
+  can arrive twice. The watcher checks every 5 seconds, so a report can take about 15 seconds to arrive. It tries
+  3 times, 5 seconds apart. A notifier run that exits without error counts as sent; that is not proof the message
+  arrived. A report of a helper that closed includes Claude's exit code when it is known.
+- **A follow-up sent as a message.** The idle closer counts a transcript write as activity, but a single tool call
+  that runs for more than 10 minutes without writing, inside a follow-up that arrived as a message, can be ended
+  by it.
+- **Delivery asked late.** If the starting session has no messaging name at the moment the helper answers, the
+  helper is asked to send its answer at its next turn end, or the watcher sends it when the tab ends.
+- **Recycled process numbers.** Whether a helper's own helpers are still running is checked by process number
+  only (a start-time check per helper could overrun the hook's time limit). If Windows gives a finished helper's
+  number to another program, the parent keeps waiting until that program ends.
+- **"Delivered" means a send was made.** A helper asked to send its answer counts as having delivered it once it
+  calls SendMessage to the starting session (a send to any other session name does not count). If it never sends,
+  the watcher sends the answer when the tab ends. The recipient field was taken from conversation records; if
+  Claude Code reports it differently to hooks, any send counts, as before.
 - **Background jobs left running.** A reply given while a helper's own background shell or monitor is still
   running is kept aside, because it is usually an interim one. If the helper then stays quiet for 5 minutes, or
   its tab ends first, that reply is handed back with a note that a background job was still running. A later,

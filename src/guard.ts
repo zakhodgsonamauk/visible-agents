@@ -128,9 +128,6 @@ export async function runGuard(id: string, files: HelperFiles, deps: GuardDeps, 
   }
 }
 
-/** Kept for callers that size messages; every message now goes in a file whatever its length (evaluation CQ2). */
-export const NOTIFY_INLINE_LIMIT = 2_000;
-
 export interface NotifyPlan {
   /** The notifier's prompt. It never contains the message. */
   prompt: string;
