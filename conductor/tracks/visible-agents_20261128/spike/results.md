@@ -53,8 +53,11 @@ as an assumption.
 
 - Interactive session (this one, and every tab): `CLAUDE_CODE_ENTRYPOINT=cli`, `CLAUDE_CODE_SESSION_ATTENDED=1`.
 - `claude -p`: `CLAUDE_CODE_ENTRYPOINT=sdk-cli`, `CLAUDE_CODE_SESSION_ATTENDED=0`.
-- Agent SDK run (second-opinion deep job): **NOT RUN** — needs the user's OK to add a logging hook to
-  `~/.claude/settings.json`. Parked.
+- Agent SDK run (second-opinion deep job, 2026-11-29, with the user's OK; logging hook added to
+  `~/.claude/settings.json` for ~12 minutes, then the file was restored from a backup): the job's own session
+  (`6ab0a18f`, model haiku via Claude Code) started a helper with `CLAUDE_CODE_ENTRYPOINT=sdk-cli`,
+  `CLAUDE_CODE_SESSION_ATTENDED=0` — it did not inherit `cli` from the interactive session that launched it. Other
+  screenless runs on the machine showed the same pair. **Confirmed: the gatekeeper steps aside for Agent SDK runs.**
 
 **Decision: a screen needs `CLAUDE_CODE_ENTRYPOINT=cli` AND `CLAUDE_CODE_SESSION_ATTENDED` not `0`.**
 

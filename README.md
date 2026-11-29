@@ -68,7 +68,7 @@ Helpers then run hidden as usual. To remove it completely: `claude plugin uninst
 The plugin steps aside, and the helper runs hidden exactly as before, when:
 
 - nobody is watching a screen: `claude -p` runs and Agent SDK runs (detected with the
-  `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_CODE_SESSION_ATTENDED` variables; an Agent SDK run has not been checked yet);
+  `CLAUDE_CODE_ENTRYPOINT` and `CLAUDE_CODE_SESSION_ATTENDED` variables; checked with a real second-opinion job);
 - you are not on Windows;
 - the helper is an agent-team teammate (left to Claude Code's teams feature);
 - the tab cannot be opened, or it does not start within 30 seconds (for waiting and background helpers alike).
