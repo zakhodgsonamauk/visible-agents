@@ -1,0 +1,28 @@
+{
+  "name": "visible-agents",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Claude Code plugin: every helper opens as a visible, messageable session in its own Windows Terminal tab",
+  "type": "module",
+  "engines": {
+    "node": ">=25"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "node --test \"test/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run lint && npm run test && claude plugin validate ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "25.9.9",
+    "eslint": "10.13.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.0"
+  },
+  "license": "SEE LICENSE IN LICENSE",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zakhodgsonamauk/visible-agents.git"
+  }
+}

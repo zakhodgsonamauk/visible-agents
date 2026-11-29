@@ -1,0 +1,17 @@
+{
+  "name": "visible-agents",
+  "version": "0.1.0",
+  "description": "Every Claude Code helper opens as a visible, messageable session in its own Windows Terminal tab instead of running hidden.",
+  "author": {
+    "name": "zakhodgsonamauk"
+  },
+  "keywords": [
+    "subagents",
+    "visibility",
+    "windows-terminal",
+    "multi-session"
+  ],
+  "license": "MIT (with attribution requirement)",
+  "repository": "https://github.com/zakhodgsonamauk/visible-agents",
+  "homepage": "https://github.com/zakhodgsonamauk/visible-agents"
+}

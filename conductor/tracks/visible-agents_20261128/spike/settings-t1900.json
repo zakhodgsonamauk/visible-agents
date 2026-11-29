@@ -1,0 +1,23 @@
+{
+  "env": {
+    "SPIKE_LOG": "C:/dev/visible-agents/conductor/tracks/visible-agents_20261128/spike/log-t1900.jsonl",
+    "SPIKE_SLEEP_MS": "1900000"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:/dev/visible-agents/conductor/tracks/visible-agents_20261128/spike/log-hook.ts"
+            ],
+            "timeout": 3700
+          }
+        ]
+      }
+    ]
+  }
+}

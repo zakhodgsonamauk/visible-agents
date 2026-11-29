@@ -1,0 +1,6 @@
+.claude/settings.local.json
+.claude/worktrees/
+.message-bus/
+conductor/tracks/*/spike/log*.jsonl
+conductor/tracks/*/spike/out-*.txt
+node_modules/

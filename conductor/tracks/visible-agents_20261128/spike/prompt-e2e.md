@@ -1,0 +1,1 @@
+Automated end-to-end test. Use ONE helper (Agent tool, subagent_type general-purpose, model haiku, run in the foreground — not background) with this task: "List the files in the current folder with the Glob tool and reply with their names and how many there are." Then reply with exactly what the helper answered, and say whether anything unusual happened.

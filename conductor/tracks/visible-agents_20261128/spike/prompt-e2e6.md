@@ -1,0 +1,1 @@
+Automated end-to-end test. Use ONE helper (Agent tool, general-purpose, model haiku) with this task: "Run the shell command: Start-Sleep -Seconds 240 (PowerShell) or sleep 240 (bash). Then reply DONE." Never start it a second time. Then end your turn. When any message about that helper reaches you, reply with exactly what it said.

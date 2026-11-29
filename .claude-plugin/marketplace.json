@@ -1,0 +1,16 @@
+{
+  "name": "visible-agents",
+  "owner": {
+    "name": "zakhodgsonamauk",
+    "url": "https://github.com/zakhodgsonamauk"
+  },
+  "plugins": [
+    {
+      "name": "visible-agents",
+      "source": "./",
+      "description": "Every Claude Code helper opens as a visible, messageable session in its own Windows Terminal tab.",
+      "version": "0.1.0"
+    }
+  ],
+  "description": "visible-agents: every Claude Code helper opens as a visible, messageable session in its own Windows Terminal tab."
+}

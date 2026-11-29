@@ -1,0 +1,56 @@
+{
+  "env": {
+    "SPIKE_LOG": "C:/dev/visible-agents/conductor/tracks/visible-agents_20261128/spike/log-s6.jsonl"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Agent|Task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:/dev/visible-agents/conductor/tracks/visible-agents_20261128/spike/log-hook.ts"
+            ],
+            "timeout": 700
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:/dev/visible-agents/conductor/tracks/visible-agents_20261128/spike/log-hook.ts"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "C:/dev/visible-agents/conductor/tracks/visible-agents_20261128/spike/log-hook.ts"
+            ],
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "allow": [
+      "SendMessage",
+      "ListAgents"
+    ]
+  }
+}

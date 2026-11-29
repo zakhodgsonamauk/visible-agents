@@ -1,0 +1,1 @@
+/orchestrator-supaconductor:go Add a function add(a, b) in wf/add.js that returns the sum of two numbers, with a node:test test in wf/add.test.js. This is a tiny automated test project; keep everything minimal, never ask questions, and finish the whole loop.

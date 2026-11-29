@@ -1,0 +1,1 @@
+/orchestrator-supaconductor:go Add a function multiply(a, b) in wf2/multiply.js that returns the product of two numbers, with a node:test test in wf2/multiply.test.js. This is a tiny automated test project; keep everything minimal, never ask questions, and finish the whole loop.
