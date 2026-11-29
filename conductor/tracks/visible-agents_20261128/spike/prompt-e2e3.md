@@ -1,0 +1,1 @@
+Automated end-to-end test. Use ONE helper (Agent tool, general-purpose, model haiku) with the task: "Reply with the word BANANA and today's date." Whatever happens, do not start it a second time. When you have the helper's answer, reply with exactly what it said and how it reached you.

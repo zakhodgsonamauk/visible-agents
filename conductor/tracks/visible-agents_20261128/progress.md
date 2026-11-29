@@ -199,3 +199,9 @@ assistant line after the message has neither problem.
   starting session told "closed before giving an answer" 17 s after the close.
 - Notifier safety check: a prompt-injection line in the message file was forwarded as data; the notifier had only
   ListAgents, Read, SendMessage; nothing ran; the message was delivered (not held) to an auto-mode session.
+
+## Final full-workflow run on the finished code (2026-11-29 00:42-00:47)
+
+`/orchestrator-supaconductor:go` (multiply function) in a tab with the plugin: 5 visible helpers (implement loop →
+planner → plan evaluator → executor → execution evaluator), nested two deep, every answer delivered by message
+(`guard-exit-delivered` for all 5), `wf2/multiply.js` + 3 passing tests, ~4.5 minutes.
