@@ -35,13 +35,14 @@ export interface PeerMessage {
 }
 
 /**
- * Messages from other sessions that this session has already answered: user lines with `origin.kind` "peer"
- * (checked in real helper transcripts) followed by at least one assistant line. A message held until the end of
- * a turn is written only when it enters the next turn, so a reply given before it is never counted (evaluation B2).
+ * Messages from other sessions this session has seen: user lines with `origin.kind` "peer" (checked in real helper
+ * transcripts). A message that arrives during a turn is held and written only after that turn's Stop hooks have run,
+ * so any message already in the transcript at Stop time was part of this or an earlier turn (evaluation B2).
+ * Requiring an assistant line after it was wrong: at Stop time the final reply is not yet in the transcript
+ * (real-tab test: a correct final answer was missed and only sent by the guard's 5-minute fallback).
  */
 export function answeredPeerMessages(jsonl: string): PeerMessage[] {
-  const answered: PeerMessage[] = [];
-  let waiting: PeerMessage[] = [];
+  const seen: PeerMessage[] = [];
   for (const text of jsonl.split('\n')) {
     let entry: unknown;
     try {
@@ -49,16 +50,12 @@ export function answeredPeerMessages(jsonl: string): PeerMessage[] {
     } catch {
       continue;
     }
-    if (!isRecord(entry)) continue;
-    if (entry.type === 'assistant') {
-      answered.push(...waiting);
-      waiting = [];
-    } else if (entry.type === 'user' && isRecord(entry.origin) && entry.origin.kind === 'peer') {
+    if (isRecord(entry) && entry.type === 'user' && isRecord(entry.origin) && entry.origin.kind === 'peer') {
       const { name, body } = entry.origin;
-      waiting.push({ name: typeof name === 'string' ? name : undefined, body: typeof body === 'string' ? body : undefined });
+      seen.push({ name: typeof name === 'string' ? name : undefined, body: typeof body === 'string' ? body : undefined });
     }
   }
-  return answered;
+  return seen;
 }
 
 /** True once a child's own message (its session name is its helper id), or the guard's report about it, was answered. */

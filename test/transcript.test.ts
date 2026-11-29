@@ -42,7 +42,7 @@ test('no assistant text gives null', () => {
 // Evaluation B2: messages from other sessions arrive as user lines with origin.kind "peer" (real helper transcripts).
 const peer = (name: string, body: string) => line({ type: 'user', isMeta: true, origin: { kind: 'peer', from: 'uds:x', name, body }, message: { role: 'user', content: `Another Claude session sent a message: ${body}` } });
 
-test('answered peer messages: only those followed by an assistant line count', () => {
+test('seen peer messages: every peer line already in the transcript counts (held messages are written only after the turn ends)', () => {
   const jsonl = [
     line({ type: 'user', origin: { kind: 'human' }, message: { content: 'start two helpers' } }),
     assistant({ type: 'text', text: 'started' }),
@@ -51,7 +51,7 @@ test('answered peer messages: only those followed by an assistant line count', (
     peer('child-2', '20'),
     'junk',
   ].join('\n');
-  assert.deepEqual(answeredPeerMessages(jsonl), [{ name: 'child-1', body: '10' }]);
+  assert.deepEqual(answeredPeerMessages(jsonl), [{ name: 'child-1', body: '10' }, { name: 'child-2', body: '20' }]);
   assert.deepEqual(answeredPeerMessages(`${jsonl}\n${assistant({ type: 'text', text: 'both in' })}`), [{ name: 'child-1', body: '10' }, { name: 'child-2', body: '20' }]);
   assert.deepEqual(answeredPeerMessages(''), []);
 });

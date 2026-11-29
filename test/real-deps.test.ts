@@ -230,7 +230,7 @@ test('helper quiet: not busy, and no activity, transcript or pending write for t
 
 // Evaluation B2: two children finishing together. C2's message is held until the parent's turn ends, so a
 // delivered marker alone does not mean the parent has read it.
-test('with the parent\'s transcript, a marked child counts as done only once its message was answered there', () => {
+test('with the parent\'s transcript, a marked child counts as done only once its message is in it', () => {
   const env = { LOCALAPPDATA: tempDir() };
   const check = { alive: () => true, startTimeOf: () => '1' };
   for (const id of ['c1', 'c2']) {
@@ -246,9 +246,8 @@ test('with the parent\'s transcript, a marked child counts as done only once its
   assert.equal(waiting('p', 'C:\t.jsonl'), true, 'c2 delivered, but its message has not reached the parent yet');
   assert.deepEqual(reads, ['C:\t.jsonl']);
   transcript = [peer('c1', '10'), reply, peer('c2', '20')].join('\n');
-  assert.equal(waiting('p', 'C:\t.jsonl'), true, 'c2\'s message arrived but has not been answered yet');
-  transcript = [peer('c1', '10'), reply, peer('c2', '20'), reply].join('\n');
-  assert.equal(waiting('p', 'C:\t.jsonl'), false);
+  // At Stop time the final reply is not yet in the transcript; the message being there is enough (real-tab test).
+  assert.equal(waiting('p', 'C:\t.jsonl'), false, 'c2\'s message is in the transcript, so this turn has seen it');
   assert.equal(waiting('p'), false, 'no transcript: the markers alone decide, as before');
   transcript = null;
   assert.equal(waiting('p', 'C:\t.jsonl'), false, 'unreadable transcript: the markers alone decide');
