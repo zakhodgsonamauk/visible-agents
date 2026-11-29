@@ -79,7 +79,8 @@ test('guard: a helper that ended without an answer is marked closed; with no ses
   assert.equal(existsSync(files.closed), true);
   assert.equal(existsSync(files.guardPid), false, 'the guard removes its pid file when it ends');
   const decisions = readFileSync(logPath(env), 'utf8').trim().split('\n').map((line) => JSON.parse(line).decision);
-  assert.deepEqual(decisions, ['guard-started', 'guard-closed', 'guard-no-parent-name', 'guard-exit-reported-closed']);
+  // The name lookup is tried 3 times, 5 s apart (evaluation R2-N5).
+  assert.deepEqual(decisions, ['guard-started', 'guard-closed', 'guard-no-parent-name', 'guard-no-parent-name', 'guard-no-parent-name', 'guard-exit-reported-closed']);
 });
 
 test('idle watcher: no helper id given exits 0 at once', () => {

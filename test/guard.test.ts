@@ -187,3 +187,30 @@ test('evaluation R2-N3: the guard records its bare pid at once, then adds its st
   recordGuardPid(4321, () => null, (content) => { noTime.push(content); });
   assert.deepEqual(noTime, ['4321']);
 });
+
+test('evaluation R2-N5: the name lookup and the notify are tried up to 3 times', async () => {
+  let lookups = 0;
+  const late = fake([files.exit], { parentName: () => (++lookups >= 3 ? 'parent-name' : null) });
+  assert.equal(await guardStep('h-1', files, late.deps), 'reported-closed');
+  assert.equal(lookups, 3);
+  assert.equal(late.sent.length, 1);
+  assert.equal(late.sleeps(), 2, 'waits between tries');
+
+  let calls = 0;
+  const flaky = fake([files.exit], { notify: async () => { calls++; if (calls === 1) throw new Error('exit 1'); return calls >= 3; } });
+  assert.equal(await guardStep('h-1', files, flaky.deps), 'reported-closed');
+  assert.equal(calls, 3);
+  assert.ok(flaky.logs.some((entry) => entry.decision === 'guard-notified'));
+
+  let failures = 0;
+  const dead = fake([files.exit], { notify: async () => { failures++; return false; } });
+  assert.equal(await guardStep('h-1', files, dead.deps), 'reported-closed');
+  assert.equal(failures, 3, 'gives up after 3 tries');
+  assert.equal(dead.logs.filter((entry) => entry.decision === 'guard-notify-failed').length, 3);
+
+  let tries = 0;
+  const once = fake([files.exit], { notify: async () => { tries++; return true; } });
+  await guardStep('h-1', files, once.deps);
+  assert.equal(tries, 1, 'no retry after a success');
+  assert.equal(once.sleeps(), 0);
+});

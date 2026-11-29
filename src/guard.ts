@@ -29,21 +29,34 @@ export type GuardEnd = 'delivered' | 'closed' | 'reported-closed' | 'delivered-a
 
 export const GUARD_POLL_MS = 5_000;
 
-/** Tells the starting session; with no messaging name there is nobody to tell, so it is only logged. */
-async function tell(text: string, deps: GuardDeps): Promise<void> {
+/** Tries to tell the starting session (evaluation R2-N5); waits this long between tries. */
+export const NOTIFY_TRIES = 3;
+export const NOTIFY_RETRY_MS = 5_000;
+
+/** One try: true once sent. With no messaging name there is nobody to tell, so it is only logged. */
+async function tellOnce(text: string, deps: GuardDeps): Promise<boolean> {
   const name = deps.parentName();
   if (name === null) {
     deps.log({ decision: 'guard-no-parent-name', why: 'starting session has no messaging name; nothing sent' });
-    return;
+    return false;
   }
   let sent: boolean;
   try {
     sent = await deps.notify(name, text);
   } catch (error) {
     deps.log({ decision: 'guard-notify-failed', why: error instanceof Error ? error.message : String(error) });
-    return;
+    return false;
   }
   deps.log(sent ? { decision: 'guard-notified', why: `sent to "${name}"` } : { decision: 'guard-notify-failed', why: `notifier for "${name}" failed` });
+  return sent;
+}
+
+/** Tells the starting session, trying the name lookup and the notifier up to 3 times. */
+async function tell(text: string, deps: GuardDeps): Promise<void> {
+  for (let attempt = 1; attempt <= NOTIFY_TRIES; attempt++) {
+    if (await tellOnce(text, deps)) return;
+    if (attempt < NOTIFY_TRIES) await deps.sleep(NOTIFY_RETRY_MS);
+  }
 }
 
 /**
