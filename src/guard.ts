@@ -81,6 +81,16 @@ export async function guardStep(id: string, files: HelperFiles, deps: GuardDeps)
   return 'delivered-answer';
 }
 
+/**
+ * Writes the guard's pid file: the bare pid at once, then "PID STARTTIME" once the start time is read (a PowerShell
+ * run, 1 to 4 s). Until the file exists, a parent helper cannot tell the guard is watching (evaluation R2-N3).
+ */
+export function recordGuardPid(pid: number, startTimeOf: (pid: number) => string | null, write: (content: string) => void): void {
+  write(String(pid));
+  const startTime = startTimeOf(pid);
+  if (startTime !== null) write(`${pid} ${startTime}`);
+}
+
 /** Watches one message-answer helper until its answer is delivered or its end is reported. */
 export async function runGuard(id: string, files: HelperFiles, deps: GuardDeps, pollMs = GUARD_POLL_MS): Promise<GuardEnd> {
   for (;;) {

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { guardStep, notifierScript, notifyPlan, notifySettings, NOTIFY_INLINE_LIMIT, runGuard, type GuardDeps, type GuardLogEntry } from '../src/guard.ts';
+import { guardStep, notifierScript, notifyPlan, notifySettings, NOTIFY_INLINE_LIMIT, recordGuardPid, runGuard, type GuardDeps, type GuardLogEntry } from '../src/guard.ts';
 import { PENDING_QUIET_MS } from '../src/pending.ts';
 import { helperFiles } from '../src/paths.ts';
 import { guardAnswerMessage, guardClosedMessage, guardPendingMessage } from '../src/reasons.ts';
@@ -177,4 +177,13 @@ test('guard: tab ended with only a pending reply: sends that reply instead of "c
   assert.equal(f.contents.get(files.answer), 'Partial result: 3 of 4 checks pass.');
   assert.equal(f.sent[0].text, guardPendingMessage('h-1', 'Partial result: 3 of 4 checks pass.', true));
   assert.match(f.sent[0].text, /closed/);
+});
+
+test('evaluation R2-N3: the guard records its bare pid at once, then adds its start time when known', () => {
+  const writes: string[] = [];
+  recordGuardPid(4321, () => '134403843253579687', (content) => { writes.push(content); });
+  assert.deepEqual(writes, ['4321', '4321 134403843253579687']);
+  const noTime: string[] = [];
+  recordGuardPid(4321, () => null, (content) => { noTime.push(content); });
+  assert.deepEqual(noTime, ['4321']);
 });

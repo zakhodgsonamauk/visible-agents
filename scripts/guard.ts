@@ -3,7 +3,7 @@
 // Arguments: helper id, starting session id, the helper's working folder, permission mode ("-" for none).
 import { existsSync, rmSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runGuard } from '../src/guard.ts';
+import { recordGuardPid, runGuard } from '../src/guard.ts';
 import { helperFiles } from '../src/paths.ts';
 import { appendLog, helperQuiet, notifyWithClaude, processStartTime, readOrNull, sessionNameOf, waitingOnHelpers, wrapperGoneCheck, writeAtomic } from '../src/real-deps.ts';
 
@@ -21,7 +21,7 @@ if (id !== undefined && id !== '' && parentSessionId !== undefined && parentSess
   const files = helperFiles(process.env, id);
   try {
     // Lets a parent helper tell whether this guard is still watching (src/real-deps.ts waitingOnHelpers).
-    writeAtomic(files.guardPid, `${process.pid} ${processStartTime(process.pid) ?? ''}`.trim());
+    recordGuardPid(process.pid, processStartTime, (content) => writeAtomic(files.guardPid, content));
     log({ decision: 'guard-started', why: `reports to session ${parentSessionId}` });
     const sessionName = sessionNameOf(process.env);
     await runGuard(id, files, {

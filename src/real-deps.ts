@@ -272,7 +272,11 @@ export function notifyWithClaude(options: NotifierOptions): (name: string, text:
 /** Starts the guard for one message-answer helper, detached so it outlives the hook (evaluation F2). */
 export function startGuard(guard: GuardStart): void {
   const script = join(import.meta.dirname, '..', 'scripts', 'guard.ts');
-  spawn(process.execPath, [script, guard.id, guard.parentSessionId, guard.cwd, guard.permissionMode ?? '-'], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  const child = spawn(process.execPath, [script, guard.id, guard.parentSessionId, guard.cwd, guard.permissionMode ?? '-'], { detached: true, stdio: 'ignore', windowsHide: true });
+  child.unref();
+  // Recorded before the guard has even loaded, so a parent helper sees it is watching from the start (evaluation R2-N3).
+  // The guard rewrites it with its start time.
+  if (child.pid !== undefined) writeAtomic(helperFiles(process.env, guard.id).guardPid, String(child.pid));
 }
 
 /** Starts the idle closer for one helper, detached so it outlives the hook (proving test T1.9). */
