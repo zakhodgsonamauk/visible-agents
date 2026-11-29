@@ -228,7 +228,7 @@ export interface NotifierOptions {
 export function notifyWithClaude(options: NotifierOptions): (name: string, text: string) => Promise<boolean> {
   return (name, text) => {
     const plan = notifyPlan(name, text, options.helperDir);
-    if (plan.messageFile !== undefined) writeAtomic(plan.messageFile.path, plan.messageFile.content);
+    writeAtomic(plan.messageFile.path, plan.messageFile.content);
     const settings = join(options.helperDir, 'notify-settings.json');
     const promptFile = join(options.helperDir, 'notify-prompt.md');
     writeAtomic(settings, notifySettings(options.helperDir));

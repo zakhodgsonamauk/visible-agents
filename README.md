@@ -34,6 +34,8 @@ To try it from a copy of this folder without installing it: `claude --plugin-dir
   notices and tells the starting session with a message: either the helper's answer, if it had one but had not
   sent it yet, or that the helper closed without answering. The message is sent by a short `claude -p` run on
   the haiku model. That costs one small model call, and only when a helper ends before delivering its answer.
+  The run gets only three tools (SendMessage, ListAgents and Read), no MCP servers, and reads the message from a
+  file it is told to treat as data, so text quoted in a helper's answer cannot make it do anything else.
 - **Follow-up questions:** the helper keeps running after it answers. Type into its tab, or ask Claude to
   message the session by its tab name.
 - **One window per session:** all helpers from one session open as tabs in the same Terminal window, including
@@ -81,7 +83,8 @@ The plugin steps aside, and the helper runs hidden exactly as before, when:
 - **Model.** A helper started without a model uses your default model, not the starting session's.
 - **Permission mode.** The helper uses the same permission mode as the starting session. Sending its answer as a
   message did not ask for approval when the modes matched. Claude Code may hold a message when the modes
-  differ.
+  differ. The watcher's notifier uses the starting session's mode for the same reason; its tool list, not the
+  mode, is what limits it.
 - **Background answers need a session file.** A background answer can be sent only when the starting session has
   a Claude Code session file (`~/.claude/sessions`). Normal terminal sessions have one. Without one, Claude waits
   for the answer instead of carrying on.
