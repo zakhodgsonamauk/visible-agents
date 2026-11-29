@@ -248,3 +248,20 @@ test('evaluation R2-N2: when the recipient cannot be checked, a send still count
   recordDelivery(env, noName.deps, { tool_input: { to: 'anyone' } });
   assert.ok(noName.written.has(files.delivered), 'the starting session\'s name is unknown');
 });
+
+test('asked but not sent: a later genuine reply with nothing running replaces the answer and is asked again', () => {
+  const f = fake([files.deliver, files.answer, files.deliveryAsked]);
+  const output = runCatcher({ last_assistant_message: 'FINISHED', background_tasks: [] }, env, f.deps);
+  assert.equal(f.written.get(files.answer), 'FINISHED');
+  assert.equal(output?.decision, 'block');
+});
+
+test('asked but not sent: the reply to our own ask, or a reply while jobs run, leaves the answer alone', () => {
+  const held = fake([files.deliver, files.answer, files.deliveryAsked]);
+  assert.equal(runCatcher({ last_assistant_message: 'Not finished, holding the message.', stop_hook_active: true }, env, held.deps), null);
+  assert.equal(held.written.has(files.answer), false);
+  const busy = fake([files.deliver, files.answer, files.deliveryAsked]);
+  const running = [{ id: 'b1', type: 'shell' }];
+  assert.equal(runCatcher({ last_assistant_message: 'Rerunning the job.', background_tasks: running }, env, busy.deps), null);
+  assert.equal(busy.written.has(files.answer), false);
+});

@@ -57,23 +57,32 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
   } catch {
     // Only the idle clock depends on it; it must not cost the answer (evaluation N12).
   }
+  const fromTranscript = () => (transcript === undefined ? undefined : str(deps.lastAssistantText(transcript)));
+  const reply = () => str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER;
+  const jobsRunning = Array.isArray(input.background_tasks) && input.background_tasks.length > 0;
   if (deps.exists(files.answer)) {
     if (!deps.exists(files.deliver) || deps.exists(files.delivered)) return null;
-    // Already asked. `delivered` is written only by an actual SendMessage (recordDelivery); if the helper never
-    // sends, its guard delivers the answer when the tab closes (end-to-end test: a helper declined to send).
-    if (deps.exists(files.deliveryAsked)) return null;
+    if (deps.exists(files.deliveryAsked)) {
+      // Asked but not sent: the helper may have held back an interim reply (real-tab test: a failed background job
+      // made the first reply look final; the helper said FINISHED later, but the stale reply was what got sent).
+      // A later genuine turn (not the reply to our own ask) with nothing still running replaces the answer, and the
+      // helper is asked again. `delivered` is written only by an actual SendMessage (recordDelivery); if the helper
+      // never sends, its guard delivers the answer when the tab closes.
+      if (input.stop_hook_active === true || jobsRunning || deps.waitingOnHelpers(id, transcript)) return null;
+      const latest = str(input.last_assistant_message) ?? fromTranscript();
+      if (latest !== undefined) deps.writeAtomic(files.answer, latest);
+      return askDelivery(id, env, deps, files.answer);
+    }
     // Saved without being asked to send it: caught on an already-blocked Stop, or the wait limit passed later (N1, N2).
     return askDelivery(id, env, deps, files.answer);
   }
-  const fromTranscript = () => (transcript === undefined ? undefined : str(deps.lastAssistantText(transcript)));
-  const reply = () => str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER;
   // A reply given while its own helpers are still working, or before their answers have been read, is an interim
   // one; the answer comes after theirs (evaluation B2). Likewise a reply given while Claude Code's own background
   // jobs run (end-to-end test: a background sleep). Either is kept as a pending answer, because the job may never
   // end (a dev server) or a message may never come; the guard or the waiting gatekeeper hands it back after a quiet
   // period once no helper of its own is still working (evaluation B1).
   const waitingOnHelpers = deps.waitingOnHelpers(id, transcript);
-  if (waitingOnHelpers || (Array.isArray(input.background_tasks) && input.background_tasks.length > 0)) {
+  if (waitingOnHelpers || jobsRunning) {
     deps.writeAtomic(files.answerPending, reply());
     return null;
   }
