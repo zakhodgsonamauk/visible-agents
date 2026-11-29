@@ -20,8 +20,11 @@ export interface CatcherDeps {
   startIdleWatcher: (id: string) => void;
   /** Current messaging name of a running session, or null. */
   sessionName: (sessionId: string) => string | null;
-  /** True while a background helper this helper started is still working without an answer. */
-  waitingOnHelpers: (id: string) => boolean;
+  /**
+   * True while a background helper this helper started is still working, or its answer has not yet been read
+   * and answered in this helper's transcript (evaluation B2).
+   */
+  waitingOnHelpers: (id: string, transcriptPath?: string) => boolean;
   now: () => number;
   log: (entry: { decision: string; why: string; helper?: string }) => void;
 }
@@ -62,14 +65,15 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
     // Saved without being asked to send it: caught on an already-blocked Stop, or the wait limit passed later (N1, N2).
     return askDelivery(id, env, deps, files.answer);
   }
-  // A reply given while its own helpers are still working is an interim one; the answer comes after theirs arrive.
-  if (deps.waitingOnHelpers(id)) return null;
   const fromTranscript = () => (transcript === undefined ? undefined : str(deps.lastAssistantText(transcript)));
   const reply = () => str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER;
-  // A reply given while Claude Code's own background jobs run is usually interim (end-to-end test: a background
-  // sleep), but the job may never end (a dev server), so it is kept as a pending answer. The guard or the waiting
-  // gatekeeper hands it back after a quiet period (evaluation B1).
-  if (Array.isArray(input.background_tasks) && input.background_tasks.length > 0) {
+  // A reply given while its own helpers are still working, or before their answers have been read, is an interim
+  // one; the answer comes after theirs (evaluation B2). Likewise a reply given while Claude Code's own background
+  // jobs run (end-to-end test: a background sleep). Either is kept as a pending answer, because the job may never
+  // end (a dev server) or a message may never come; the guard or the waiting gatekeeper hands it back after a quiet
+  // period once no helper of its own is still working (evaluation B1).
+  const waitingOnHelpers = deps.waitingOnHelpers(id, transcript);
+  if (waitingOnHelpers || (Array.isArray(input.background_tasks) && input.background_tasks.length > 0)) {
     deps.writeAtomic(files.answerPending, reply());
     return null;
   }

@@ -102,8 +102,10 @@ The plugin steps aside, and the helper runs hidden exactly as before, when:
   its tab ends first, that reply is handed back with a note that a background job was still running. A later,
   better reply given after that is not sent. A tab whose answer was handed back this way does not close by itself.
 - **Helpers started by helpers.** A helper that started background helpers gives its answer only after theirs have
-  been delivered or reported closed. If its watcher was stopped (for example by a restart), a closed child stops
-  counting as soon as its tab is gone.
+  been delivered or reported closed, and it has read and replied to each of those messages (found in its own
+  conversation record by the sender's name). If its watcher was stopped (for example by a restart), a closed child
+  stops counting as soon as its tab is gone. If a child's message never reaches it, its last reply is handed back
+  after 5 quiet minutes, with a note.
 - **A tab that starts at the exact moment of the 30-second cut-off** could, in a window of a few milliseconds,
   run as well as the hidden helper.
 - **A task that starts with `-`** may be read by `claude` as an option. Not checked.

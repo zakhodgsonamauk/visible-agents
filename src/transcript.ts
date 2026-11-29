@@ -1,3 +1,4 @@
+import { guardReportPrefixes } from './reasons.ts';
 import { isRecord } from './util.ts';
 
 /**
@@ -25,4 +26,43 @@ export function lastAssistantTextFrom(jsonl: string): string | null {
     if (entry.type === 'user' && texts.length > 0) break;
   }
   return texts.length > 0 ? texts.join('\n') : null;
+}
+
+/** A message from another session, as Claude Code records it: `origin.name` is the sender's session name. */
+export interface PeerMessage {
+  name: string | undefined;
+  body: string | undefined;
+}
+
+/**
+ * Messages from other sessions that this session has already answered: user lines with `origin.kind` "peer"
+ * (checked in real helper transcripts) followed by at least one assistant line. A message held until the end of
+ * a turn is written only when it enters the next turn, so a reply given before it is never counted (evaluation B2).
+ */
+export function answeredPeerMessages(jsonl: string): PeerMessage[] {
+  const answered: PeerMessage[] = [];
+  let waiting: PeerMessage[] = [];
+  for (const text of jsonl.split('\n')) {
+    let entry: unknown;
+    try {
+      entry = JSON.parse(text);
+    } catch {
+      continue;
+    }
+    if (!isRecord(entry)) continue;
+    if (entry.type === 'assistant') {
+      answered.push(...waiting);
+      waiting = [];
+    } else if (entry.type === 'user' && isRecord(entry.origin) && entry.origin.kind === 'peer') {
+      const { name, body } = entry.origin;
+      waiting.push({ name: typeof name === 'string' ? name : undefined, body: typeof body === 'string' ? body : undefined });
+    }
+  }
+  return answered;
+}
+
+/** True once a child's own message (its session name is its helper id), or the guard's report about it, was answered. */
+export function childReported(messages: PeerMessage[], childId: string): boolean {
+  const prefixes = guardReportPrefixes(childId);
+  return messages.some((message) => message.name === childId || prefixes.some((prefix) => message.body?.startsWith(prefix) === true));
 }

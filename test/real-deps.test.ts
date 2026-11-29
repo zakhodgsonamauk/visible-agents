@@ -8,6 +8,7 @@ import {
   readPid, readPidRecord, sessionNameOf, waitingOnHelpers, wrapperGoneCheck, writeAtomic, writeFileMkdir,
 } from '../src/real-deps.ts';
 import { dataDir, helperFiles, logPath } from '../src/paths.ts';
+import { guardClosedMessage } from '../src/reasons.ts';
 
 const tempDir = () => mkdtempSync(join(tmpdir(), 'va-'));
 
@@ -223,4 +224,50 @@ test('helper quiet: not busy, and no activity, transcript or pending write for t
   utimesSync(transcript, new Date(now), new Date(now));
   assert.equal(helperQuiet(h, 5 * 60_000, now), false, 'recent transcript write');
   assert.equal(helperQuiet(helperFiles(env, 'none'), 5 * 60_000, now), false, 'no activity file');
+});
+
+// Evaluation B2: two children finishing together. C2's message is held until the parent's turn ends, so a
+// delivered marker alone does not mean the parent has read it.
+test('with the parent\'s transcript, a marked child counts as done only once its message was answered there', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  const check = { alive: () => true, startTimeOf: () => '1' };
+  for (const id of ['c1', 'c2']) {
+    writeFileMkdir(join(helperFiles(env, 'p').children, id), '');
+    writeFileMkdir(helperFiles(env, id).wrapperPid, '100 1');
+    writeFileMkdir(helperFiles(env, id).delivered, '');
+  }
+  const peer = (name: string, body: string) => JSON.stringify({ type: 'user', origin: { kind: 'peer', name, body }, message: { role: 'user', content: body } });
+  const reply = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] } });
+  let transcript: string | null = [peer('c1', '10'), reply].join('\n');
+  const reads: string[] = [];
+  const waiting = waitingOnHelpers(env, check, (path) => { reads.push(path); return transcript; });
+  assert.equal(waiting('p', 'C:\t.jsonl'), true, 'c2 delivered, but its message has not reached the parent yet');
+  assert.deepEqual(reads, ['C:\t.jsonl']);
+  transcript = [peer('c1', '10'), reply, peer('c2', '20')].join('\n');
+  assert.equal(waiting('p', 'C:\t.jsonl'), true, 'c2\'s message arrived but has not been answered yet');
+  transcript = [peer('c1', '10'), reply, peer('c2', '20'), reply].join('\n');
+  assert.equal(waiting('p', 'C:\t.jsonl'), false);
+  assert.equal(waiting('p'), false, 'no transcript: the markers alone decide, as before');
+  transcript = null;
+  assert.equal(waiting('p', 'C:\t.jsonl'), false, 'unreadable transcript: the markers alone decide');
+});
+
+test('with the parent\'s transcript, a closed child counts once the guard\'s report was answered', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  writeFileMkdir(join(helperFiles(env, 'p').children, 'c3'), '');
+  writeFileMkdir(helperFiles(env, 'c3').closed, '');
+  const report = JSON.stringify({ type: 'user', origin: { kind: 'peer', name: 'va-scratch-62', body: guardClosedMessage('c3') }, message: { role: 'user', content: 'x' } });
+  const reply = JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'ok' }] } });
+  const check = { alive: () => false, startTimeOf: () => null };
+  assert.equal(waitingOnHelpers(env, check, () => '')('p', 'C:\t.jsonl'), true);
+  assert.equal(waitingOnHelpers(env, check, () => [report, reply].join('\n'))('p', 'C:\t.jsonl'), false);
+});
+
+test('helper quiet: never while a helper it started is still working (evaluation B2 safety net)', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  const h = helperFiles(env, 'q2');
+  const now = Date.now();
+  writeAtomic(h.activity, JSON.stringify({ busy: false, at: now - 6 * 60_000 }));
+  assert.equal(helperQuiet(h, 5 * 60_000, now, () => false), true);
+  assert.equal(helperQuiet(h, 5 * 60_000, now, () => true), false);
 });

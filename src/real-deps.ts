@@ -1,12 +1,13 @@
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dataDir, helperFiles, logPath, type Env, type HelperFiles } from './paths.ts';
 import { findSessionName, readSessionFiles, sessionsDir } from './sessions.ts';
 import type { GuardStart } from './gatekeeper.ts';
 import { notifierScript, notifyPlan, notifySettings } from './guard.ts';
 import { parseActivity, shouldClose } from './idle.ts';
+import { answeredPeerMessages, childReported, type PeerMessage } from './transcript.ts';
 import { encodeCommand, isCallerClaudeVar, PWSH_ARGS, type Command } from './tab.ts';
 import { ensureTerminalProfile } from './terminal-profile.ts';
 import { waitForHelper, waitForStart, type StartOutcome, type WaitDeps, type WaitLimits, type WaitOutcome } from './wait.ts';
@@ -138,7 +139,7 @@ function waitDeps(files: HelperFiles): WaitDeps {
   return {
     readAnswer: () => readOrNull(files.answer),
     readPending: () => readOrNull(files.answerPending),
-    quiet: (ms) => helperQuiet(files, ms),
+    quiet: (ms) => helperQuiet(files, ms, Date.now(), () => waitingOnHelpers(process.env)(basename(files.dir))),
     hasExited: () => existsSync(files.exit),
     wrapperAlive: () => {
       const pid = readPid(files.wrapperPid);
@@ -206,9 +207,12 @@ export function lastWriteMs(path: string | undefined): number | null {
 
 /**
  * True when the helper is not busy and nothing has happened for `ms`: no Stop or typed prompt (activity.json), no
- * transcript write and no pending-reply write (evaluation B1). False when there is no activity record.
+ * transcript write and no pending-reply write (evaluation B1). False when there is no activity record, or while a
+ * helper it started is still working (`helpersWorking`, markers only), so an interim "waiting" reply is not handed
+ * back early (evaluation B2).
  */
-export function helperQuiet(files: HelperFiles, ms: number, now = Date.now()): boolean {
+export function helperQuiet(files: HelperFiles, ms: number, now = Date.now(), helpersWorking: () => boolean = () => false): boolean {
+  if (helpersWorking()) return false;
   const activity = parseActivity(readOrNull(files.activity));
   const writes = [lastWriteMs(activity?.transcript), lastWriteMs(files.answerPending)].filter((t): t is number => t !== null);
   return shouldClose(activity, now, writes.length > 0 ? Math.max(...writes) : null, ms);
@@ -287,18 +291,35 @@ function recordedProcessRunning(path: string, check: ProcessCheck): boolean {
  * A child counts as pending until its answer has been delivered or it was reported closed (evaluation F3): an
  * answer.md alone is not enough, because the child sends its message in a later turn. A child whose tab is gone
  * still counts while its guard runs, since the guard will report it; with no guard left, it no longer counts.
+ *
+ * Given the parent's transcript (the catcher), a marked child also needs its message, or the guard's report, to
+ * have been answered there: a message sent while the parent is busy is held until its turn ends, so the marker
+ * alone would let the parent's interim reply count as its answer (evaluation B2). Marker times cannot decide this:
+ * the child's PostToolUse hook writes `delivered` after the message has already entered an idle parent's
+ * transcript. Without a readable transcript, the markers alone decide.
  */
-export function waitingOnHelpers(env: Env, check: ProcessCheck = REAL_PROCESS_CHECK): (id: string) => boolean {
-  return (id) => {
+export function waitingOnHelpers(env: Env, check: ProcessCheck = REAL_PROCESS_CHECK, readTranscript: (path: string) => string | null = readOrNull): (id: string, transcriptPath?: string) => boolean {
+  return (id, transcriptPath) => {
     let children: string[];
     try {
       children = readdirSync(helperFiles(env, id).children);
     } catch {
       return false;
     }
+    let answered: PeerMessage[] | null | undefined;
+    const messages = () => {
+      if (answered === undefined) {
+        const jsonl = transcriptPath === undefined ? null : readTranscript(transcriptPath);
+        answered = jsonl === null ? null : answeredPeerMessages(jsonl);
+      }
+      return answered;
+    };
     return children.some((child) => {
       const files = helperFiles(env, child);
-      if (existsSync(files.delivered) || existsSync(files.closed)) return false;
+      if (existsSync(files.delivered) || existsSync(files.closed)) {
+        const seen = messages();
+        return seen !== null && !childReported(seen, child);
+      }
       return recordedProcessRunning(files.wrapperPid, check) || recordedProcessRunning(files.guardPid, check);
     });
   };

@@ -5,7 +5,7 @@ import { existsSync, rmSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runGuard } from '../src/guard.ts';
 import { helperFiles } from '../src/paths.ts';
-import { appendLog, helperQuiet, notifyWithClaude, processStartTime, readOrNull, sessionNameOf, wrapperGoneCheck, writeAtomic } from '../src/real-deps.ts';
+import { appendLog, helperQuiet, notifyWithClaude, processStartTime, readOrNull, sessionNameOf, waitingOnHelpers, wrapperGoneCheck, writeAtomic } from '../src/real-deps.ts';
 
 const [id, parentSessionId, cwd, mode] = process.argv.slice(2);
 
@@ -29,7 +29,7 @@ if (id !== undefined && id !== '' && parentSessionId !== undefined && parentSess
       readFile: readOrNull,
       writeFile: writeAtomic,
       wrapperGone: wrapperGoneCheck(files.wrapperPid),
-      quiet: (ms) => helperQuiet(files, ms),
+      quiet: (ms) => helperQuiet(files, ms, Date.now(), () => waitingOnHelpers(process.env)(id)),
       parentName: () => sessionName(parentSessionId),
       notify: notifyWithClaude({ helperDir: files.dir, cwd, permissionMode: mode === undefined || mode === '-' ? undefined : mode, env: process.env }),
       log,

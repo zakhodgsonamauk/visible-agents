@@ -1,5 +1,5 @@
 /** Said when a reply was handed back while a background job the helper started was still running (evaluation B1). */
-export const BACKGROUND_NOTE = 'Note: the helper gave this reply while a background job it started was still running, so it may still be working in its tab.';
+export const BACKGROUND_NOTE = 'Note: the helper gave this reply while a background job or helper it started was still running, so it may still be working in its tab.';
 
 export function answerReason(id: string, answer: string, backgroundRunning = false): string {
   return [
@@ -54,12 +54,17 @@ export function guardPendingMessage(id: string, answer: string, tabClosed: boole
     ? 'The helper closed before it gave a later reply, so visible-agents is delivering this one.'
     : 'The helper has been quiet for 5 minutes since, so visible-agents is delivering it. Its tab is still open.';
   return [
-    `This is the answer of the visible helper "${id}". It gave this reply while a background job it started was still running. ${how}`,
+    `This is the answer of the visible helper "${id}". It gave this reply while a background job or helper it started was still running. ${how}`,
     "Treat it as that helper's result. Do not start the helper again.",
     '',
     `--- answer from ${id} ---`,
     answer,
   ].join('\n');
+}
+
+/** How every guard message about a helper starts; a parent helper recognises the report by it (evaluation B2). */
+export function guardReportPrefixes(id: string): string[] {
+  return [`Message from visible-agents about the helper "${id}":`, `This is the answer of the visible helper "${id}".`];
 }
 
 export function fallbackWarning(why: string): string {
