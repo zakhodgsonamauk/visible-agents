@@ -72,7 +72,7 @@ test('same process: alive with the recorded start time; a recycled pid has anoth
   assert.deepEqual(dead.asked, [], 'a dead pid needs no PowerShell run');
   assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, '1').check), true);
   assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, '2').check), false, 'recycled pid');
-  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, null).check), false, 'gone between the two checks');
+  assert.equal(isSameProcess({ pid: 7, startTime: '1' }, check(true, null).check), true, 'start time could not be read: counts as the same process (evaluation R2-N4)');
   assert.equal(isSameProcess({ pid: 7, startTime: null }, check(true, '2').check), true, 'old pid file without a start time');
 });
 
@@ -173,13 +173,13 @@ test('a helper is waiting on its own helpers only while one is alive and has not
     for (const [key, content] of Object.entries(files)) writeFileMkdir((c as unknown as Record<string, string>)[key], content);
   };
   // Pids 100-199 are "alive" and started at time "1"; anything else is dead.
-  const check = { alive: (pid: number) => pid >= 100 && pid < 200, startTimeOf: () => '1' };
+  // Only the cheap alive check is used (evaluation R2-N4): a PowerShell run per child could overrun the Stop hook.
+  const check = { alive: (pid: number) => pid >= 100 && pid < 200, startTimeOf: (): string | null => { throw new Error('no start-time lookups here'); } };
   const waiting = waitingOnHelpers(env, check);
   assert.equal(waiting('outer'), false, 'no children folder');
   child('delivered', { answer: 'done', delivered: '', wrapperPid: '100 1' });
   child('closed', { closed: '', wrapperPid: '999 1' });
   child('dead-unwatched', { wrapperPid: '999 1' });
-  child('recycled-unwatched', { wrapperPid: '101 2' });
   assert.equal(waiting('outer'), false, 'delivered and closed children, and gone ones nothing is watching, do not count');
   child('answered-not-yet-sent', { answer: 'done', wrapperPid: '102 1' });
   assert.equal(waiting('outer'), true, 'an answer is not delivered until its delivery turn has ended (evaluation F3)');
@@ -187,13 +187,15 @@ test('a helper is waiting on its own helpers only while one is alive and has not
 
 test('a gone child still counts while its guard is running: the guard will report it', () => {
   const env = { LOCALAPPDATA: tempDir() };
-  const check = { alive: (pid: number) => pid === 500, startTimeOf: () => '1' };
+  const check = { alive: (pid: number) => pid === 500, startTimeOf: (): string | null => { throw new Error('no start-time lookups here'); } };
   writeFileMkdir(join(helperFiles(env, 'outer').children, 'dead'), '');
   writeFileMkdir(helperFiles(env, 'dead').wrapperPid, '999 1');
   writeFileMkdir(helperFiles(env, 'dead').guardPid, '500 1');
   assert.equal(waitingOnHelpers(env, check)('outer'), true);
   writeFileMkdir(helperFiles(env, 'dead').guardPid, '500 2');
-  assert.equal(waitingOnHelpers(env, check)('outer'), false, 'a recycled guard pid is not a guard');
+  assert.equal(waitingOnHelpers(env, check)('outer'), true, 'cheap check only: a recycled guard pid still counts (known limit)');
+  writeFileMkdir(helperFiles(env, 'dead').guardPid, '501 1');
+  assert.equal(waitingOnHelpers(env, check)('outer'), false, 'no guard running');
 });
 
 test('child process list: "PID FILETIME" lines; a missing creation time is null, junk is skipped (evaluation CQ1)', () => {

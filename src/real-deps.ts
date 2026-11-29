@@ -98,11 +98,15 @@ export const REAL_PROCESS_CHECK: ProcessCheck = { alive: isAlive, startTimeOf: p
 /**
  * True only while the recorded process is still running: the pid is alive and, when a start time was recorded,
  * the live process started then. A pid reused by another program has a different start time (evaluation F5).
+ * A start time that cannot be read now (the PowerShell lookup failed) counts as the same process: a false "gone"
+ * costs more (a false "closed" report, a child counted as done, an idle closer that stops) than a missed recycled
+ * pid, which the next look catches (evaluation R2-N4).
  */
 export function isSameProcess(record: PidRecord, check: ProcessCheck = REAL_PROCESS_CHECK): boolean {
   if (!check.alive(record.pid)) return false;
   if (record.startTime === null) return true;
-  return check.startTimeOf(record.pid) === record.startTime;
+  const now = check.startTimeOf(record.pid);
+  return now === null || now === record.startTime;
 }
 
 /** The caller's Claude Code variables stop a new tab registering for messaging (multi-manager spike). */
@@ -285,10 +289,13 @@ export function startIdleWatcher(id: string): void {
   spawn(process.execPath, [script, id], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
 }
 
-/** True while the process recorded in a "PID STARTTIME" file is still running. */
+/**
+ * True while the pid recorded in a "PID STARTTIME" file is alive. Only the cheap check: this runs for every child on
+ * every Stop, and a PowerShell start-time run per child could overrun the Stop hook's time limit (evaluation R2-N4).
+ */
 function recordedProcessRunning(path: string, check: ProcessCheck): boolean {
   const record = readPidRecord(path);
-  return record !== null && isSameProcess(record, check);
+  return record !== null && check.alive(record.pid);
 }
 
 /**
