@@ -183,3 +183,19 @@ assistant line after the message has neither problem.
 - CQ1: the idle closer ending only claude in a real tab, with the tab then closing by itself.
 - CQ2: a guard notifier run through the full guard path, after the change (the coordinator checked the bare command).
 - A nested child closing and waking its parent helper (carried over from round 2).
+
+## Real-tab checks after fix cycle 2 (2026-11-29), and orchestrator fixes
+
+- First run of "helper A with two children + helper B with a background job" exposed two bugs:
+  - 075d651 — B2 rule required an assistant line after the child's message; at Stop time the final reply is not in
+    the transcript yet, so helper A's correct answer was only sent by the 5-minute fallback. Presence of the child's
+    message in the transcript is enough (held messages are written after the turn ends).
+  - c91b605 — helper B's first background job failed instantly, so its interim reply was captured; it held back
+    sending, later said FINISHED, but the stale reply was delivered at idle close. While delivery is asked but not
+    done, a later genuine turn with nothing running now replaces the answer and asks again.
+- Rerun after both fixes: helper A answered "42 and 81" (two children finishing together) and helper B "FINISHED"
+  (after its background job), both by message, within ~1 minute.
+- Tab closed mid-task with the CQ2-restricted notifier (`--tools SendMessage,ListAgents,Read --strict-mcp-config`):
+  starting session told "closed before giving an answer" 17 s after the close.
+- Notifier safety check: a prompt-injection line in the message file was forwarded as data; the notifier had only
+  ListAgents, Read, SendMessage; nothing ran; the message was delivered (not held) to an auto-mode session.
