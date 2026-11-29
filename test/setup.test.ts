@@ -37,6 +37,7 @@ test('helper settings mark an answer delivered only after an actual SendMessage'
 
 test('helper rule says the first reply is the answer', () => {
   assert.match(HELPER_RULE, /first finished reply/);
+  assert.match(HELPER_RULE, /stop background shells and monitors you started before your final reply/i, 'evaluation B1');
 });
 
 test('a task up to the limit is passed as is', () => {

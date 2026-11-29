@@ -97,6 +97,10 @@ The plugin steps aside, and the helper runs hidden exactly as before, when:
   can arrive twice. The watcher checks every 5 seconds, so a report can take about 15 seconds to arrive.
 - **"Delivered" is assumed.** A helper asked to send its answer is counted as having sent it when that turn ends.
   If Claude in the helper skipped the send, nothing resends it.
+- **Background jobs left running.** A reply given while a helper's own background shell or monitor is still
+  running is kept aside, because it is usually an interim one. If the helper then stays quiet for 5 minutes, or
+  its tab ends first, that reply is handed back with a note that a background job was still running. A later,
+  better reply given after that is not sent. A tab whose answer was handed back this way does not close by itself.
 - **Helpers started by helpers.** A helper that started background helpers gives its answer only after theirs have
   been delivered or reported closed. If its watcher was stopped (for example by a restart), a closed child stops
   counting as soon as its tab is gone.

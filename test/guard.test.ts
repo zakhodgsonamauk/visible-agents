@@ -2,8 +2,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { guardStep, notifierScript, notifyPlan, notifySettings, NOTIFY_INLINE_LIMIT, runGuard, type GuardDeps, type GuardLogEntry } from '../src/guard.ts';
+import { PENDING_QUIET_MS } from '../src/pending.ts';
 import { helperFiles } from '../src/paths.ts';
-import { guardAnswerMessage, guardClosedMessage } from '../src/reasons.ts';
+import { guardAnswerMessage, guardClosedMessage, guardPendingMessage } from '../src/reasons.ts';
 
 const files = helperFiles({ LOCALAPPDATA: 'C:\\L' }, 'h-1');
 
@@ -18,6 +19,7 @@ function fake(existing: string[] = [], over: Partial<GuardDeps> = {}) {
     readFile: (path) => contents.get(path) ?? null,
     writeFile: (path, content) => { present.add(path); contents.set(path, content); },
     wrapperGone: () => false,
+    quiet: () => false,
     parentName: () => 'parent-name',
     notify: async (name, text) => {
       sent.push({ name, text, markers: [files.closed, files.delivered].filter((path) => present.has(path)) });
@@ -129,4 +131,50 @@ test('notifier settings allow sending and reading the helper folder without aski
   const settings = JSON.parse(notifySettings('C:\\h'));
   assert.deepEqual(settings.permissions.allow, ['SendMessage', 'ListAgents', 'Read']);
   assert.deepEqual(settings.permissions.additionalDirectories, ['C:\\h']);
+});
+
+// Evaluation B1: a helper whose last reply was given while a background job ran.
+test('guard: a pending reply is promoted after the quiet period, delivered, and the parent told a job was still running', async () => {
+  const quietAsked: number[] = [];
+  const f = fake([], { quiet: (ms) => { quietAsked.push(ms); return true; } });
+  f.contents.set(files.answerPending, 'Dev server is up on port 3000.');
+  f.present.add(files.answerPending);
+  assert.equal(await guardStep('h-1', files, f.deps), 'delivered-pending');
+  assert.deepEqual(quietAsked, [PENDING_QUIET_MS]);
+  assert.equal(f.contents.get(files.answer), 'Dev server is up on port 3000.');
+  assert.ok(f.present.has(files.delivered));
+  assert.equal(f.sent.length, 1);
+  assert.equal(f.sent[0].text, guardPendingMessage('h-1', 'Dev server is up on port 3000.', false));
+  assert.match(f.sent[0].text, /background job/);
+  assert.ok(f.sent[0].text.endsWith('Dev server is up on port 3000.'));
+  assert.deepEqual(f.sent[0].markers, [files.delivered]);
+});
+
+test('guard: a pending reply waits while the helper is not quiet yet', async () => {
+  const f = fake([], { quiet: () => false });
+  f.contents.set(files.answerPending, 'interim');
+  f.present.add(files.answerPending);
+  assert.equal(await guardStep('h-1', files, f.deps), null);
+  assert.deepEqual(f.sent, []);
+  assert.equal(f.present.has(files.answer), false);
+});
+
+test('guard: a saved answer is not replaced by an older pending one', async () => {
+  const f = fake([], { quiet: () => true });
+  f.contents.set(files.answerPending, 'interim');
+  f.present.add(files.answerPending);
+  f.contents.set(files.answer, 'final');
+  f.present.add(files.answer);
+  assert.equal(await guardStep('h-1', files, f.deps), null, 'the helper is delivering its answer itself');
+});
+
+test('guard: tab ended with only a pending reply: sends that reply instead of "closed"', async () => {
+  const f = fake([files.exit]);
+  f.contents.set(files.answerPending, 'Partial result: 3 of 4 checks pass.');
+  f.present.add(files.answerPending);
+  assert.equal(await guardStep('h-1', files, f.deps), 'delivered-pending');
+  assert.equal(f.present.has(files.closed), false);
+  assert.equal(f.contents.get(files.answer), 'Partial result: 3 of 4 checks pass.');
+  assert.equal(f.sent[0].text, guardPendingMessage('h-1', 'Partial result: 3 of 4 checks pass.', true));
+  assert.match(f.sent[0].text, /closed/);
 });

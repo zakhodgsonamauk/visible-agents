@@ -15,6 +15,7 @@ export const EMPTY_ANSWER = '(The helper finished without writing a text reply. 
 export interface CatcherDeps {
   exists: (path: string) => boolean;
   writeAtomic: (path: string, content: string) => void;
+  remove: (path: string) => void;
   lastAssistantText: (transcriptPath: string) => string | null;
   startIdleWatcher: (id: string) => void;
   /** Current messaging name of a running session, or null. */
@@ -63,11 +64,18 @@ export function runCatcher(input: StopInput, env: Env, deps: CatcherDeps): StopO
   }
   // A reply given while its own helpers are still working is an interim one; the answer comes after theirs arrive.
   if (deps.waitingOnHelpers(id)) return null;
-  // Same for a reply given while Claude Code's own background jobs run (end-to-end test: a background sleep).
-  if (Array.isArray(input.background_tasks) && input.background_tasks.length > 0) return null;
-
   const fromTranscript = () => (transcript === undefined ? undefined : str(deps.lastAssistantText(transcript)));
-  deps.writeAtomic(files.answer, str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER);
+  const reply = () => str(input.last_assistant_message) ?? fromTranscript() ?? EMPTY_ANSWER;
+  // A reply given while Claude Code's own background jobs run is usually interim (end-to-end test: a background
+  // sleep), but the job may never end (a dev server), so it is kept as a pending answer. The guard or the waiting
+  // gatekeeper hands it back after a quiet period (evaluation B1).
+  if (Array.isArray(input.background_tasks) && input.background_tasks.length > 0) {
+    deps.writeAtomic(files.answerPending, reply());
+    return null;
+  }
+
+  deps.writeAtomic(files.answer, reply());
+  if (deps.exists(files.answerPending)) deps.remove(files.answerPending);
   deps.startIdleWatcher(id);
 
   return deps.exists(files.deliver) ? askDelivery(id, env, deps) : null;

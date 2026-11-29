@@ -12,10 +12,12 @@ function fake(existing: string[] = [], over: Partial<CatcherDeps> = {}) {
   const watchers: string[] = [];
   const asked: string[] = [];
   const logs: { decision: string; why: string }[] = [];
+  const removed: string[] = [];
   const deps: CatcherDeps = {
     log: (entry) => { logs.push(entry); },
     exists: (path) => present.has(path) || written.has(path),
     writeAtomic: (path, content) => { written.set(path, content); },
+    remove: (path) => { written.delete(path); present.delete(path); removed.push(path); },
     lastAssistantText: () => 'from transcript',
     startIdleWatcher: (id) => { watchers.push(id); },
     sessionName: (sessionId) => { asked.push(sessionId); return 'va-scratch-10'; },
@@ -23,7 +25,7 @@ function fake(existing: string[] = [], over: Partial<CatcherDeps> = {}) {
     now: () => 1000,
     ...over,
   };
-  return { deps, written, watchers, asked, logs };
+  return { deps, written, watchers, asked, logs, removed };
 }
 
 test('does nothing outside a helper, or in a screenless run inside one', () => {
@@ -178,4 +180,30 @@ test('a reply given while its own helpers are still working is not the answer', 
   assert.equal(f.written.has(files.answer), false);
   assert.ok(f.written.has(files.activity));
   assert.deepEqual(f.watchers, []);
+});
+
+// Evaluation B1: a reply given while background jobs run is kept as a pending answer, so it is not lost if the
+// job never ends; the guard or the waiting gatekeeper promotes it after a quiet period.
+test('background jobs running: the reply is saved as a pending answer, not as the answer', () => {
+  const f = fake([files.deliver]);
+  const running = [{ id: 'b1', type: 'shell', description: 'npm run dev' }];
+  assert.equal(runCatcher({ last_assistant_message: 'Server started; here is the summary.', background_tasks: running }, env, f.deps), null);
+  assert.equal(f.written.get(files.answerPending), 'Server started; here is the summary.');
+  assert.equal(f.written.has(files.answer), false);
+  assert.deepEqual(f.watchers, []);
+  assert.equal(f.written.has(files.deliveryAsked), false, 'not asked to deliver a pending reply');
+});
+
+test('background jobs done: a later reply is the answer and the pending one is removed', () => {
+  const f = fake([files.deliver, files.answerPending]);
+  assert.equal(runCatcher({ last_assistant_message: 'All done.', background_tasks: [] }, env, f.deps)?.decision, 'block');
+  assert.equal(f.written.get(files.answer), 'All done.');
+  assert.deepEqual(f.removed, [files.answerPending]);
+  assert.deepEqual(f.watchers, ['h-1']);
+});
+
+test('no pending answer: nothing to remove', () => {
+  const f = fake();
+  runCatcher({ last_assistant_message: 'x' }, env, f.deps);
+  assert.deepEqual(f.removed, []);
 });

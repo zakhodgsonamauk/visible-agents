@@ -309,3 +309,14 @@ test('no free helper id after 8 tries: hidden helper runs, with a warning', asyn
   assert.match((output as { systemMessage: string }).systemMessage, /could not open a tab .*unused helper name/);
   assert.equal(f.opened.length, 0);
 });
+
+test('waiting request: a pending reply (background job still running) is saved as the answer and returned with a note (evaluation B1)', async () => {
+  const f = fakeDeps({ waitFor: async () => ({ kind: 'answer', text: 'Server is up.', pending: true }) });
+  const reason = reasonOf(await runGatekeeper(input(), f.deps));
+  assert.equal(f.written.get(files.answer), 'Server is up.', 'a later Stop must not save another answer');
+  assert.match(reason, /background job/);
+  assert.ok(reason.endsWith('Server is up.'));
+  const plain = fakeDeps();
+  assert.doesNotMatch(reasonOf(await runGatekeeper(input(), plain.deps)), /background job/);
+  assert.equal(plain.written.has(files.answer), false);
+});

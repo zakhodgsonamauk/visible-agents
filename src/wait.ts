@@ -1,11 +1,18 @@
+import { PENDING_QUIET_MS } from './pending.ts';
+
 export type WaitOutcome =
-  | { kind: 'answer'; text: string }
+  /** `pending`: a reply given while a background job still ran, handed back after a quiet period (evaluation B1). */
+  | { kind: 'answer'; text: string; pending?: true }
   | { kind: 'closed' }
   | { kind: 'never-started' }
   | { kind: 'timeout' };
 
 export interface WaitDeps {
   readAnswer: () => string | null;
+  /** A reply given while background jobs still ran (answer-pending.md), or null. */
+  readPending: () => string | null;
+  /** True when the helper has shown no activity for `ms`. */
+  quiet: (ms: number) => boolean;
   hasExited: () => boolean;
   /** null while the tab has not yet recorded its process id. */
   wrapperAlive: () => boolean | null;
@@ -39,8 +46,10 @@ export async function waitForHelper(deps: WaitDeps, limits: WaitLimits = DEFAULT
   for (;;) {
     const answer = deps.readAnswer();
     if (answer !== null) return { kind: 'answer', text: answer };
-    if (deps.hasExited()) return { kind: 'closed' };
-    const alive = deps.wrapperAlive();
+    const pending = deps.readPending();
+    const exited = deps.hasExited();
+    const alive = exited ? false : deps.wrapperAlive();
+    if (pending !== null && (alive === false || deps.quiet(PENDING_QUIET_MS))) return { kind: 'answer', text: pending, pending: true };
     if (alive === false) return { kind: 'closed' };
     const elapsed = deps.now() - start;
     if (alive === null && elapsed >= limits.startGraceMs) return { kind: 'never-started' };

@@ -40,6 +40,8 @@ export interface HelperFiles {
   exit: string;
   /** Written by the answer catcher: the helper's first finished reply. */
   answer: string;
+  /** Written by the answer catcher: a reply given while background jobs still ran; promoted after a quiet period. */
+  answerPending: string;
   /** Written by the helper's hooks: busy or idle, and since when. */
   activity: string;
   /** Present when the answer must be sent as a message (background request, or the wait limit passed). */
@@ -69,6 +71,7 @@ export function helperFiles(env: Env, id: string): HelperFiles {
     wrapperPid: join(dir, 'wrapper.pid'),
     exit: join(dir, 'exit.json'),
     answer: join(dir, 'answer.md'),
+    answerPending: join(dir, 'answer-pending.md'),
     activity: join(dir, 'activity.json'),
     deliver: join(dir, 'deliver-by-message'),
     cancelled: join(dir, 'cancelled'),

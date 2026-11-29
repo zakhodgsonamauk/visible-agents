@@ -1,5 +1,5 @@
 // Stop hook, set in each helper's own settings file. Does nothing unless this session is a visible helper (VA_HELPER_ID set).
-import { existsSync } from 'node:fs';
+import { existsSync, rmSync } from 'node:fs';
 import { text } from 'node:stream/consumers';
 import { runCatcher, type StopInput } from '../src/catcher.ts';
 import { appendLog, readOrNull, sessionNameOf, startIdleWatcher, waitingOnHelpers, writeAtomic } from '../src/real-deps.ts';
@@ -14,6 +14,7 @@ if (process.env.VA_HELPER_ID && process.env.CLAUDE_CODE_ENTRYPOINT === 'cli') {
     const output = runCatcher(input, process.env, {
       exists: existsSync,
       writeAtomic,
+      remove: (path) => { rmSync(path, { force: true }); },
       lastAssistantText: (path) => {
         const jsonl = readOrNull(path);
         return jsonl === null ? null : lastAssistantTextFrom(jsonl);

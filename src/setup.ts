@@ -6,6 +6,7 @@ export const HELPER_RULE = [
   "Your first finished reply is handed back to the session that started you as your result, exactly like a subagent's final report.",
   'If you start helpers of your own, your result is the reply you give after their answers have arrived.',
   'Make that reply complete and self-contained. Do not end it with a question unless you cannot continue without an answer.',
+  'Stop background shells and monitors you started before your final reply, unless the task is to leave them running.',
   '',
 ].join('\n');
 

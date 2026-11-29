@@ -6,6 +6,7 @@ import { dataDir, helperFiles, logPath, type Env, type HelperFiles } from './pat
 import { findSessionName, readSessionFiles, sessionsDir } from './sessions.ts';
 import type { GuardStart } from './gatekeeper.ts';
 import { notifierScript, notifyPlan, notifySettings } from './guard.ts';
+import { parseActivity, shouldClose } from './idle.ts';
 import { encodeCommand, isCallerClaudeVar, PWSH_ARGS, type Command } from './tab.ts';
 import { ensureTerminalProfile } from './terminal-profile.ts';
 import { waitForHelper, waitForStart, type StartOutcome, type WaitDeps, type WaitLimits, type WaitOutcome } from './wait.ts';
@@ -136,6 +137,8 @@ export function openTab(command: Command): Promise<void> {
 function waitDeps(files: HelperFiles): WaitDeps {
   return {
     readAnswer: () => readOrNull(files.answer),
+    readPending: () => readOrNull(files.answerPending),
+    quiet: (ms) => helperQuiet(files, ms),
     hasExited: () => existsSync(files.exit),
     wrapperAlive: () => {
       const pid = readPid(files.wrapperPid);
@@ -199,6 +202,16 @@ export function lastWriteMs(path: string | undefined): number | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * True when the helper is not busy and nothing has happened for `ms`: no Stop or typed prompt (activity.json), no
+ * transcript write and no pending-reply write (evaluation B1). False when there is no activity record.
+ */
+export function helperQuiet(files: HelperFiles, ms: number, now = Date.now()): boolean {
+  const activity = parseActivity(readOrNull(files.activity));
+  const writes = [lastWriteMs(activity?.transcript), lastWriteMs(files.answerPending)].filter((t): t is number => t !== null);
+  return shouldClose(activity, now, writes.length > 0 ? Math.max(...writes) : null, ms);
 }
 
 /** The notifier is a fresh scripted session: none of the caller's Claude Code or visible-agents variables. */

@@ -189,7 +189,9 @@ export async function runGatekeeper(raw: string, deps: GatekeeperDeps): Promise<
   log({ decision: `waited-${outcome.kind}`, why: 'waiting request', helper: id });
   switch (outcome.kind) {
     case 'answer':
-      return deny(answerReason(id, outcome.text));
+      // A pending reply is saved as the answer, so a later Stop does not save another one (evaluation B1).
+      if (outcome.pending === true) safe(() => deps.writeFile(files.answer, outcome.text));
+      return deny(answerReason(id, outcome.text, outcome.pending === true));
     case 'closed':
       return deny(closedReason(id));
     case 'timeout': {

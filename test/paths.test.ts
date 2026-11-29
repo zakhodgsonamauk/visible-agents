@@ -21,6 +21,7 @@ test('each helper gets its own folder of files', () => {
   assert.equal(files.cancelled, join(files.dir, 'cancelled'));
   assert.equal(files.delivered, join(files.dir, 'delivered'));
   assert.equal(files.closed, join(files.dir, 'closed'));
+  assert.equal(files.answerPending, join(files.dir, 'answer-pending.md'));
 });
 
 test('a path is inside a folder only when it is the folder or below it', () => {

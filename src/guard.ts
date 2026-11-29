@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import type { HelperFiles } from './paths.ts';
-import { guardAnswerMessage, guardClosedMessage } from './reasons.ts';
+import { PENDING_QUIET_MS } from './pending.ts';
+import { guardAnswerMessage, guardClosedMessage, guardPendingMessage } from './reasons.ts';
 import { psQuote } from './tab.ts';
 
 export interface GuardLogEntry {
@@ -14,6 +15,8 @@ export interface GuardDeps {
   writeFile: (path: string, content: string) => void;
   /** True once the helper's tab process has ended, or its pid now belongs to another process. */
   wrapperGone: () => boolean;
+  /** True when the helper has shown no activity (prompt, Stop, transcript or pending write) for `ms`. */
+  quiet: (ms: number) => boolean;
   /** Current messaging name of the session that started the helper, or null. */
   parentName: () => string | null;
   /** Sends `text` to the session named `name`; true when the sender reported success. */
@@ -22,7 +25,7 @@ export interface GuardDeps {
   sleep: (ms: number) => Promise<void>;
 }
 
-export type GuardEnd = 'delivered' | 'closed' | 'reported-closed' | 'delivered-answer' | 'folder-gone';
+export type GuardEnd = 'delivered' | 'closed' | 'reported-closed' | 'delivered-answer' | 'delivered-pending' | 'folder-gone';
 
 export const GUARD_POLL_MS = 5_000;
 
@@ -52,8 +55,20 @@ export async function guardStep(id: string, files: HelperFiles, deps: GuardDeps)
   if (!deps.exists(files.dir)) return 'folder-gone';
   if (deps.exists(files.delivered)) return 'delivered';
   if (deps.exists(files.closed)) return 'closed';
-  if (!deps.exists(files.exit) && !deps.wrapperGone()) return null;
+  const ended = deps.exists(files.exit) || deps.wrapperGone();
+  // A reply given while a background job ran, and nothing since (evaluation B1): handed back once the helper has
+  // been quiet, so a job that never ends cannot hold the answer back.
+  if (!ended && (deps.exists(files.answer) || !deps.exists(files.answerPending) || !deps.quiet(PENDING_QUIET_MS))) return null;
   const answer = deps.readFile(files.answer);
+  const pending = answer === null ? deps.readFile(files.answerPending) : null;
+  if (pending !== null) {
+    deps.writeFile(files.answer, pending);
+    deps.writeFile(files.delivered, '');
+    deps.log({ decision: 'guard-delivering-pending', why: ended ? 'helper ended with only a pending reply' : 'helper quiet with only a pending reply' });
+    await tell(guardPendingMessage(id, pending, ended), deps);
+    return 'delivered-pending';
+  }
+  if (!ended) return null;
   if (answer === null) {
     deps.writeFile(files.closed, '');
     deps.log({ decision: 'guard-closed', why: 'helper ended without an answer' });

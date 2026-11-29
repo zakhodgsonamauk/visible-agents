@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { PENDING_QUIET_MS } from '../src/pending.ts';
 import { waitForHelper, waitForStart, type WaitDeps } from '../src/wait.ts';
 
 const limits = { limitMs: 5_000, startGraceMs: 1_000, pollMs: 500 };
@@ -8,6 +9,8 @@ function fake(over: Partial<WaitDeps> = {}): WaitDeps {
   let t = 0;
   return {
     readAnswer: () => null,
+    readPending: () => null,
+    quiet: () => false,
     hasExited: () => false,
     wrapperAlive: () => true,
     now: () => t,
@@ -64,4 +67,27 @@ test('start wait: no pid within the grace period means never-started', async () 
   let t = 0;
   assert.equal(await waitForStart(fake({ now: () => t, sleep: async (ms) => { t += ms; }, wrapperAlive: () => null }), limits), 'never-started');
   assert.equal(t, limits.startGraceMs);
+});
+
+// Evaluation B1: a reply given while a background job runs comes back once the helper has been quiet a while.
+test('a pending reply is returned after the quiet period, marked as pending', async () => {
+  let polls = 0;
+  const asked: number[] = [];
+  const outcome = await waitForHelper(fake({ readPending: () => 'interim but useful', quiet: (ms) => { asked.push(ms); return ++polls >= 3; } }), limits);
+  assert.deepEqual(outcome, { kind: 'answer', text: 'interim but useful', pending: true });
+  assert.equal(asked[0], PENDING_QUIET_MS);
+});
+
+test('a pending reply is not returned while the helper is still active', async () => {
+  const outcome = await waitForHelper(fake({ readPending: () => 'interim', quiet: () => false }), limits);
+  assert.equal(outcome.kind, 'timeout');
+});
+
+test('tab ended with only a pending reply: that reply is returned, not closed', async () => {
+  assert.deepEqual(await waitForHelper(fake({ readPending: () => 'partial', hasExited: () => true }), limits), { kind: 'answer', text: 'partial', pending: true });
+  assert.deepEqual(await waitForHelper(fake({ readPending: () => 'partial', wrapperAlive: () => false }), limits), { kind: 'answer', text: 'partial', pending: true });
+});
+
+test('a saved answer wins over a pending one', async () => {
+  assert.deepEqual(await waitForHelper(fake({ readAnswer: () => 'final', readPending: () => 'interim', quiet: () => true }), limits), { kind: 'answer', text: 'final' });
 });

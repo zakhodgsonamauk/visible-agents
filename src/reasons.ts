@@ -1,7 +1,11 @@
-export function answerReason(id: string, answer: string): string {
+/** Said when a reply was handed back while a background job the helper started was still running (evaluation B1). */
+export const BACKGROUND_NOTE = 'Note: the helper gave this reply while a background job it started was still running, so it may still be working in its tab.';
+
+export function answerReason(id: string, answer: string, backgroundRunning = false): string {
   return [
     `This helper did not run hidden. It ran as a visible Claude Code session in a Windows Terminal tab named "${id}", and it has finished.`,
     "Its answer is below. Treat it as this helper's result. Do not start the helper again.",
+    ...(backgroundRunning ? [BACKGROUND_NOTE] : []),
     `For follow-up questions, message the session named "${id}" with SendMessage.`,
     '',
     `--- answer from ${id} ---`,
@@ -34,6 +38,23 @@ export function guardClosedMessage(id: string): string {
 export function guardAnswerMessage(id: string, answer: string): string {
   return [
     `This is the answer of the visible helper "${id}". The helper closed before it sent it, so visible-agents is delivering it instead.`,
+    "Treat it as that helper's result. Do not start the helper again.",
+    '',
+    `--- answer from ${id} ---`,
+    answer,
+  ].join('\n');
+}
+
+/**
+ * Sent by the guard when it hands back a reply given while a background job still ran (evaluation B1): after a quiet
+ * period with the tab still open, or because the tab ended before a later reply.
+ */
+export function guardPendingMessage(id: string, answer: string, tabClosed: boolean): string {
+  const how = tabClosed
+    ? 'The helper closed before it gave a later reply, so visible-agents is delivering this one.'
+    : 'The helper has been quiet for 5 minutes since, so visible-agents is delivering it. Its tab is still open.';
+  return [
+    `This is the answer of the visible helper "${id}". It gave this reply while a background job it started was still running. ${how}`,
     "Treat it as that helper's result. Do not start the helper again.",
     '',
     `--- answer from ${id} ---`,

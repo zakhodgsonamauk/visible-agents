@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, utimesSync, writeFile
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
-  appendLog, isSameProcess, lastWriteMs, launchEnv, notifierEnv, parseChildProcesses, parsePidRecord, processStartTime, profileReady, pruneHelpers, readOrNull,
+  appendLog, helperQuiet, isSameProcess, lastWriteMs, launchEnv, notifierEnv, parseChildProcesses, parsePidRecord, processStartTime, profileReady, pruneHelpers, readOrNull,
   readPid, readPidRecord, sessionNameOf, waitingOnHelpers, wrapperGoneCheck, writeAtomic, writeFileMkdir,
 } from '../src/real-deps.ts';
 import { dataDir, helperFiles, logPath } from '../src/paths.ts';
@@ -202,4 +202,25 @@ test('child process list: "PID FILETIME" lines; a missing creation time is null,
     { pid: 203, created: null },
   ]);
   assert.deepEqual(parseChildProcesses(''), []);
+});
+
+test('helper quiet: not busy, and no activity, transcript or pending write for the period (evaluation B1)', () => {
+  const env = { LOCALAPPDATA: tempDir() };
+  const h = helperFiles(env, 'q');
+  const transcript = join(tempDir(), 't.jsonl');
+  writeFileSync(transcript, '');
+  writeAtomic(h.answerPending, 'x');
+  const old = new Date(Date.now() - 10 * 60_000);
+  utimesSync(transcript, old, old);
+  utimesSync(h.answerPending, old, old);
+  const now = Date.now();
+  writeAtomic(h.activity, JSON.stringify({ busy: false, at: now - 6 * 60_000, transcript }));
+  assert.equal(helperQuiet(h, 5 * 60_000, now), true);
+  assert.equal(helperQuiet(h, 7 * 60_000, now), false);
+  writeAtomic(h.activity, JSON.stringify({ busy: true, at: now - 6 * 60_000, transcript }));
+  assert.equal(helperQuiet(h, 5 * 60_000, now), false, 'busy');
+  writeAtomic(h.activity, JSON.stringify({ busy: false, at: now - 6 * 60_000, transcript }));
+  utimesSync(transcript, new Date(now), new Date(now));
+  assert.equal(helperQuiet(h, 5 * 60_000, now), false, 'recent transcript write');
+  assert.equal(helperQuiet(helperFiles(env, 'none'), 5 * 60_000, now), false, 'no activity file');
 });
