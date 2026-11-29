@@ -3,6 +3,7 @@ import type { HelperFiles } from './paths.ts';
 import { PENDING_QUIET_MS } from './pending.ts';
 import { guardAnswerMessage, guardClosedMessage, guardPendingMessage } from './reasons.ts';
 import { psQuote } from './tab.ts';
+import { isRecord } from './util.ts';
 
 export interface GuardLogEntry {
   decision: string;
@@ -28,6 +29,17 @@ export interface GuardDeps {
 export type GuardEnd = 'delivered' | 'closed' | 'reported-closed' | 'delivered-answer' | 'delivered-pending' | 'folder-gone';
 
 export const GUARD_POLL_MS = 5_000;
+
+/** Claude's exit code from exit.json (`{"code":N}`), or null when there is none. */
+export function exitCodeOf(text: string | null): number | null {
+  if (text === null) return null;
+  try {
+    const data: unknown = JSON.parse(text);
+    return isRecord(data) && typeof data.code === 'number' ? data.code : null;
+  } catch {
+    return null;
+  }
+}
 
 /** Tries to tell the starting session (evaluation R2-N5); waits this long between tries. */
 export const NOTIFY_TRIES = 3;
@@ -85,7 +97,7 @@ export async function guardStep(id: string, files: HelperFiles, deps: GuardDeps)
   if (answer === null) {
     deps.writeFile(files.closed, '');
     deps.log({ decision: 'guard-closed', why: 'helper ended without an answer' });
-    await tell(guardClosedMessage(id), deps);
+    await tell(guardClosedMessage(id, exitCodeOf(deps.readFile(files.exit))), deps);
     return 'reported-closed';
   }
   deps.writeFile(files.delivered, '');

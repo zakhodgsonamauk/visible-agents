@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { guardStep, notifierScript, notifyPlan, notifySettings, NOTIFY_INLINE_LIMIT, recordGuardPid, runGuard, type GuardDeps, type GuardLogEntry } from '../src/guard.ts';
+import { exitCodeOf, guardStep, notifierScript, notifyPlan, notifySettings, NOTIFY_INLINE_LIMIT, recordGuardPid, runGuard, type GuardDeps, type GuardLogEntry } from '../src/guard.ts';
 import { PENDING_QUIET_MS } from '../src/pending.ts';
 import { helperFiles } from '../src/paths.ts';
 import { guardAnswerMessage, guardClosedMessage, guardPendingMessage } from '../src/reasons.ts';
@@ -213,4 +213,19 @@ test('evaluation R2-N5: the name lookup and the notify are tried up to 3 times',
   await guardStep('h-1', files, once.deps);
   assert.equal(tries, 1, 'no retry after a success');
   assert.equal(once.sleeps(), 0);
+});
+
+test('evaluation R2-N8: the closed report gives claude\'s exit code from exit.json', async () => {
+  const f = fake([files.exit]);
+  f.contents.set(files.exit, '{"code":1}');
+  assert.equal(await guardStep('h-1', files, f.deps), 'reported-closed');
+  assert.equal(f.sent[0].text, guardClosedMessage('h-1', 1));
+  assert.match(f.sent[0].text, /exit code 1/);
+  assert.match(guardClosedMessage('h-1', 0), /exit code 0/);
+  assert.doesNotMatch(guardClosedMessage('h-1'), /exit code/, 'tab closed by hand: no exit file');
+  assert.ok(guardClosedMessage('h-1', 1).startsWith('Message from visible-agents about the helper "h-1":'));
+  assert.equal(exitCodeOf('{"code":3221225786}'), 3221225786);
+  assert.equal(exitCodeOf('junk'), null);
+  assert.equal(exitCodeOf(null), null);
+  assert.equal(exitCodeOf('{"code":"x"}'), null);
 });

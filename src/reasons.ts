@@ -29,9 +29,13 @@ export function closedReason(id: string): string {
   return `The visible helper "${id}" closed before giving an answer (it crashed or its tab was closed). Decide whether to start a new helper for this task or carry on without it.`;
 }
 
-/** Sent by the guard's notifier when a message-answer helper ended without an answer. */
-export function guardClosedMessage(id: string): string {
-  return `Message from visible-agents about the helper "${id}": ${closedReason(id)}`;
+/**
+ * Sent by the guard's notifier when a message-answer helper ended without an answer. `exitCode` is claude's code
+ * from exit.json; the tab script always exits 0, so this is the only place a startup error shows (evaluation R2-N8).
+ */
+export function guardClosedMessage(id: string, exitCode: number | null = null): string {
+  const code = exitCode === null ? '' : ` Claude in that tab ended with exit code ${exitCode}${exitCode === 0 ? '' : ', so it may have failed to start or crashed'}.`;
+  return `Message from visible-agents about the helper "${id}": ${closedReason(id)}${code}`;
 }
 
 /** Sent by the guard's notifier when a message-answer helper ended after answering but before sending it. */
