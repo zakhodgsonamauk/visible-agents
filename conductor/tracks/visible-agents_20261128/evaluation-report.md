@@ -338,3 +338,89 @@ This is the normal shape for an orchestrator helper that starts parallel workers
 ## Fix order
 
 CQ2, CQ1, B1, B2, then R2-N1, R2-N3, R2-N4, R2-N2, R2-N5. Record the rest as known limits if not fixed.
+
+---
+
+# Execution Evaluation Report, round 3 (after fix cycle 2)
+
+**Track**: visible-agents_20261128
+**Evaluator**: loop-execution-evaluator (dispatcher)
+**Date**: 2026-11-29
+**Commit evaluated**: a94a806 (fix cycle 2: 0c48d94..15443cf; orchestrator fixes 075d651, c91b605)
+
+## Evaluators dispatched
+
+| Evaluator | Reason | Verdict |
+|-----------|--------|---------|
+| eval-code-quality | Feature track; guard, notifier, idle closer, catcher changes | PASS (non-blocking items) |
+| eval-business-logic | Answer delivery, pending answers, children counting (independent reviewer plus dispatcher trace) | PASS (non-blocking items) |
+| eval-ui-ux | Not applicable | N/A |
+| eval-integration | Not applicable | N/A |
+
+## Structural checks
+
+- Tests: `node --test "test/**/*.test.ts"`: 216/216 pass (metadata says 214; two tests came with c91b605).
+- Type check (multi-manager's tsc): 0 errors.
+- `claude plugin validate .`: passes; only the ICON_MISSING warning (LICENSE parked for the user, T7.3).
+- `npm run check`: not run, ESLint still not installed (NEEDS USER, unchanged).
+- plan.md: no open `[ ]` tasks. progress.md records fix cycle 2, the two orchestrator fixes and the real-tab reruns.
+- Scope alignment: YES. Business doc sync: NO.
+
+## Round-2 items
+
+| Item | Status |
+|---|---|
+| CQ2 notifier permissions | FIXED. `--tools SendMessage,ListAgents,Read --strict-mcp-config`, message always in a file read as data, `VA_*` stripped. The parent's mode is still passed, which is an accepted deviation: with only those three tools nothing new is possible. Checked in a real session: an injection line was forwarded as data and nothing ran. |
+| CQ1 idle closer children | FIXED. `idleKillTargets` keeps only children created at or after the wrapper start; unknown time means the wrapper only; `sameProcess` is re-checked before the kill. Unit tests, and a hand check of CIM times. |
+| B1 background jobs | FIXED. answer-pending.md, promoted by the guard and the wait loop after 5 quiet minutes, sent when the tab ends, plus the HELPER_RULE line. Real tab: a job that ended by itself gave "FINISHED" by message. The 5-minute promotion for a job that never ends is covered by unit tests only. |
+| B2 two children | FIXED (sender-name matching instead of marker times; the deviation is explained in progress.md). Real tab: "42 and 81" with two children finishing together. |
+| R2-N1, N2, N3, N4, N5, N8, N9 | FIXED. |
+| R2-N6, N7, notify exit 0, recycled child pid, promoted-pending tab not idle-closing | Recorded as known limits in the README. |
+
+## Final verdict: PASS
+
+No blocking issues. All 4 round-2 blockers are fixed, and the key paths ran in real tabs. The items below are uncommon timing or model-behaviour edge cases. Fix the cheap ones in a follow-up, or record them as known limits in the README when the track closes.
+
+## Non-blocking (follow-up or known limits)
+
+### Stale or lost answers (uncommon, no fallback)
+
+- **R3-1. Any earlier message from a child counts as its answer** (`src/transcript.ts` `childReported`).
+  - Scenario: child C messages parent helper P mid-task. Later C's real answer is held while P is busy. P's Stop sees `delivered` plus the old message, so P's interim reply is saved.
+  - Fix: also require the body to contain the head (about 80 characters, trimmed) of the child's answer.md. Keep the name-only check when answer.md is missing.
+- **R3-2. A send to the parent after the ask counts as delivery, even a progress note** (`src/catcher.ts` `recordDelivery`).
+  - Scenario: the helper replies to the ask with "still working, will send when done". `delivered` is written, so the final answer is never sent.
+  - Fix: count the send only when `tool_input.message` contains the head of answer.md. If that field is missing, keep today's behaviour.
+- **R3-3. Work done inside the ask's continuation is ignored** (`src/catcher.ts:71`, `stop_hook_active`; found by the dispatcher).
+  - Scenario: the helper is asked to deliver an interim reply. Instead it carries on working in that same continuation and finishes there. That Stop has `stop_hook_active: true`, so it is skipped. Later the idle closer ends the tab, and the guard sends the stale reply.
+  - Fix: on a `stop_hook_active` Stop with `deliveryAsked` set and no `delivered`, replace the answer if the reply differs, and ask once more (keep a count to avoid a loop). At least, document it.
+- **R3-4. Typed follow-ups replace an unsent answer** (`src/catcher.ts:65-75`, c91b605).
+  - Scenario: an answer was asked for and not sent, then the person types in the tab. The follow-up reply overwrites answer.md.
+  - Fix: skip the replacement when activity.json had `busy: true`, meaning the turn began with UserPromptSubmit.
+
+### Reporting robustness
+
+- **R3-5. The guard writes `delivered`, then gives up after 3 tries in about 10 s** (`src/guard.ts:66-106`). During an API outage the answer is lost; it stays in answer.md.
+  - Fix: after the quick tries, back off (for example every 60 s for 30 minutes).
+- **R3-6. A notifier timeout can send twice** (`src/real-deps.ts` `notifyWithClaude`). The 180 s `execFile` timeout ends pwsh but not its `claude` child, and the retry sends again.
+  - Fix: run `taskkill /T /F` on timeout, or do not retry after a timeout.
+
+### Tab lifecycle and fallbacks
+
+- **R3-7. An interrupted turn (Esc after typing) leaves `busy: true` for ever.** The pending answer is never promoted and the idle closer never fires. This is pre-existing for idle close.
+  - Fix: in `shouldClose`, treat `busy` as stale once the transcript has had no write for the idle time.
+- **R3-8. The transcript fallback can return the previous turn's text** (`src/transcript.ts` `lastAssistantTextFrom`). It is used only when the Stop input has no `last_assistant_message`.
+  - Fix: stop at the first user line that is not a `tool_result`.
+- **R3-9. Notifier hardening:** ListAgents is not needed, since the name is known. Under bypass mode, Read is not limited to the helper folder, but the helper could already read the same files.
+
+## Checked and found sound
+
+- Non-helper sessions: Stop, UserPromptSubmit and PostToolUse hooks live only in the helper's own settings file and are gated on `VA_HELPER_ID` (the catcher also on `CLAUDE_CODE_ENTRYPOINT=cli`). The gatekeeper steps aside for `-p`, SDK runs, teams and non-Windows.
+- The waiting gatekeeper is bounded: 30 s plus 3600 s at worst, inside the 3700 s hook limit.
+- c91b605 cannot loop: one block per genuine turn, and the reply to the ask is skipped. The guard/catcher promotion race is a window of milliseconds.
+- 97fee30 cannot kill processes that are not the tab's.
+
+## Carried to close-track (NEEDS USER, unchanged from earlier rounds)
+
+- ESLint / `npm run check`; the full-hour hook time limit (plan-evaluation condition for T3.1: README says it was checked past 10 minutes, not the full hour); the SDK hidden-run check; LICENSE and icon; marketplace install; `/go` end to end.
+- Real-tab still open: the 5-minute promotion with a job that never ends; the R2-N2 payload field name (taken from transcripts); the idle closer ending only claude in a real tab.
